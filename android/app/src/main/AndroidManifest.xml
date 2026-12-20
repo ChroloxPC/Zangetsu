@@ -284,6 +284,12 @@
             android:taskAffinity=""
             android:theme="@style/Theme.MihonSettings"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode" />
+        <!-- In-app Discord login WebView (supports both phone web login and TV QR login). -->
+        <activity
+            android:name=".DiscordLoginActivity"
+            android:exported="false"
+            android:theme="@style/Theme.MihonSettings"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode" />
         <!-- Fully-native TV video player (TvPlayerActivity). Landscape, no title
              bar; renders ExoPlayer's SurfaceView straight to the window so TVs
              that black-screen the Flutter platform-view player show video. -->

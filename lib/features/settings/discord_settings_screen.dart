@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/app_mode.dart';
 import '../../core/di/injector.dart';
 import '../../core/discord/discord_config.dart';
 import '../../core/discord/discord_gateway.dart';
+import '../../core/discord/discord_login_channel.dart';
 import '../../core/discord/discord_rpc.dart';
 import '../../core/discord/premid_presence.dart';
 import '../../core/theme/app_colors.dart';
@@ -25,6 +27,7 @@ class DiscordSettingsScreen extends StatefulWidget {
 
 class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
   DiscordRpc get _rpc => sl<DiscordRpc>();
+  bool get _isTv => sl.isRegistered<AppMode>() && sl<AppMode>().isTv;
   bool _busy = false;
 
   @override
@@ -41,6 +44,38 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
 
   void _onRpcChanged() {
     if (mounted) setState(() {});
+  }
+
+  Future<void> _connectWithReturnedToken(String token) async {
+    if (_busy || token.trim().isEmpty || !mounted) return;
+    setState(() => _busy = true);
+    var ok = false;
+    try {
+      ok = await _rpc.connectWithToken(token);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          ok
+              ? context.l10n.discordConnected
+              : (_rpc.lastAuthError ?? 'Discord authentication failed'),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _connectViaWebView() async {
+    if (_busy) return;
+    if (!DiscordLoginChannel.supportsWebViewLogin) {
+      await _connectToken();
+      return;
+    }
+    final token = await DiscordLoginChannel.openLogin(isTv: _isTv);
+    if (token == null || token.isEmpty || !mounted) return;
+    await _connectWithReturnedToken(token);
   }
 
   Future<void> _connectToken() async {
@@ -115,24 +150,7 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
     );
     controller.dispose();
     if (token == null || token.isEmpty || !mounted) return;
-
-    setState(() => _busy = true);
-    var ok = false;
-    try {
-      ok = await _rpc.connectWithToken(token);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          ok
-              ? context.l10n.discordConnected
-              : (_rpc.lastAuthError ?? 'Discord token verification failed'),
-        ),
-      ),
-    );
+    await _connectWithReturnedToken(token);
   }
 
   Future<void> _disconnect() async {
@@ -202,21 +220,23 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
                               ),
                             )
                           : null,
-                      onTap: _busy ? null : _connectToken,
+                      onTap: _busy ? null : _connectViaWebView,
                     )
-                  else
+                  else ...[
                     SettingsTile(
                       autofocus: true,
-                      icon: Icons.link_rounded,
+                      icon: _isTv ? Icons.qr_code_scanner_rounded : Icons.login_rounded,
                       iconAccent: true,
                       title: _busy
                           ? context.l10n.connectingEllipsis
                           : context.l10n.connectDiscord,
                       subtitle: _busy
                           ? null
-                          : 'Sign in with your Discord token to power PreMiD, Custom RPC & Device Spoofer',
+                          : _isTv
+                          ? 'Scan Discord QR code on screen with your phone (or sign in) to power PreMiD'
+                          : 'Sign in with Discord Browser / QR to power PreMiD, Custom RPC & Device Spoofer',
                       subtitleMaxLines: null,
-                      onTap: _busy ? null : _connectToken,
+                      onTap: _busy ? null : _connectViaWebView,
                       trailing: _busy
                           ? const SizedBox(
                               width: 20,
@@ -225,6 +245,14 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
                             )
                           : const Icon(Icons.arrow_forward_rounded),
                     ),
+                    SettingsTile(
+                      icon: Icons.key_rounded,
+                      title: 'Connect with Token (Manual)',
+                      subtitle: 'Paste an existing Discord user token instead of browser sign-in',
+                      subtitleMaxLines: null,
+                      onTap: _busy ? null : _connectToken,
+                    ),
+                  ],
                   if (connected)
                     SettingsTile(
                       autofocus: true,

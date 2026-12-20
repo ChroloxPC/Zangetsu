@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:watch_app/core/di/injector.dart';
+import 'package:watch_app/core/discord/discord_login_channel.dart';
 import 'package:watch_app/core/discord/discord_platform_spoofer.dart';
 import 'package:watch_app/core/discord/discord_rpc.dart';
 import 'package:watch_app/features/settings/discord_settings_screen.dart';
@@ -101,15 +102,17 @@ void main() {
     expect(find.text('on Crunchyroll'), findsOneWidget);
   });
 
-  testWidgets('signed-out screen offers token connection without account controls', (
+  testWidgets('signed-out screen offers WebView/QR Connect Discord and manual token fallback', (
     tester,
   ) async {
     rpc.connected = false;
     await tester.pumpWidget(screen());
     await tester.pumpAndSettle();
     expect(find.text('Connect Discord'), findsOneWidget);
+    expect(find.text('Connect with Token (Manual)'), findsOneWidget);
     expect(find.byType(Switch), findsNothing);
     expect(find.text('Krishna'), findsNothing);
     expect(find.text('Discord status'), findsNothing);
+    expect(await DiscordLoginChannel.openLogin(isTv: true), isNull);
   });
 }

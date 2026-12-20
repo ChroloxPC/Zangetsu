@@ -197,6 +197,7 @@ class MainActivity : AppCompatActivity(), FlutterEngineConfigurator {
             "io.flutter.embedding.android.NormalTheme"
         private const val TV_PLAYER_REQUEST = 7002
         private const val VOICE_SEARCH_REQUEST = 7003
+        private const val DISCORD_LOGIN_REQUEST = 7004
         // Bidirectional bridge to the native TV player: TvPlayerActivity invokes
         // resolveEpisode / saveProgress on Dart through this. Same process + a
         // live FlutterEngine (MainActivity is only paused while the player is up),
@@ -378,6 +379,7 @@ class MainActivity : AppCompatActivity(), FlutterEngineConfigurator {
     // In-flight TV voice-search dialog, completed in onActivityResult with the
     // recognised phrase (TV search fills the field + runs the query with it).
     private var pendingVoiceResult: MethodChannel.Result? = null
+    private var pendingDiscordLoginResult: MethodChannel.Result? = null
     private var phoneVoiceSearch: PhoneVoiceSearchBridge? = null
 
     // Cached retriever so rapid scrubbing on one title doesn't re-open the
@@ -486,6 +488,29 @@ class MainActivity : AppCompatActivity(), FlutterEngineConfigurator {
                 }
             })
         discordPresence = DiscordPresenceBridge(this, flutterEngine.dartExecutor.binaryMessenger)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "zangetsu/discord_login")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "login") {
+                    val tvMode = call.argument<Boolean>("tvMode") ?: false
+                    val desktopMode = call.argument<Boolean>("desktopMode") ?: tvMode
+                    pendingDiscordLoginResult?.let {
+                        try { it.success(null) } catch (_: Exception) {}
+                    }
+                    pendingDiscordLoginResult = result
+                    try {
+                        val intent = Intent(this, DiscordLoginActivity::class.java).apply {
+                            putExtra(DiscordLoginActivity.EXTRA_TV_MODE, tvMode)
+                            putExtra(DiscordLoginActivity.EXTRA_DESKTOP_MODE, desktopMode)
+                        }
+                        startActivityForResult(intent, DISCORD_LOGIN_REQUEST)
+                    } catch (e: Exception) {
+                        pendingDiscordLoginResult = null
+                        result.error("discord_login_failed", e.message, null)
+                    }
+                } else {
+                    result.notImplemented()
+                }
+            }
         ContinueWidget.register(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
 
         // Bridge mega-repo plugins → our repo list: when a plugin's load() calls
@@ -2047,6 +2072,18 @@ class MainActivity : AppCompatActivity(), FlutterEngineConfigurator {
                 } catch (_: Exception) {}
             }
             pendingVoiceResult = null
+            return
+        }
+        if (requestCode == DISCORD_LOGIN_REQUEST) {
+            val token = if (resultCode == RESULT_OK) {
+                data?.getStringExtra(DiscordLoginActivity.EXTRA_TOKEN)
+            } else {
+                null
+            }
+            pendingDiscordLoginResult?.let {
+                try { it.success(token) } catch (_: Exception) {}
+            }
+            pendingDiscordLoginResult = null
             return
         }
         if (requestCode != EXT_PLAYER_REQUEST) return

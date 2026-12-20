@@ -16,6 +16,7 @@ import '../../core/playback/playback_prefs.dart';
 import '../../core/playback/title_prefs.dart';
 import '../../core/playback/resume_store.dart';
 import '../../core/playback/skip_service.dart';
+import '../../core/provider/provider_registry.dart';
 import '../../core/playback/source_selection.dart';
 import '../../core/playback/subtitle_encode_skew.dart';
 import '../../core/playback/subtitle_font_stage.dart';
@@ -98,6 +99,8 @@ class TvNativePlayer {
   static int? _skipTmdbId;
   static bool _skipIsTv = false;
   static TvPlaybackTracker? _tracker;
+  static int _discordLastEpisode = -1;
+  static bool _discordAnnounced = false;
   static List<SubtitleSearchResult> _subResults =
       const []; // last online search
   static String _category = 'sub';
@@ -133,6 +136,8 @@ class TvNativePlayer {
     lastFailure = null;
     lastPlaybackErrorCode = null;
     lastPlaybackErrorIndex = null;
+    _discordLastEpisode = -1;
+    _discordAnnounced = false;
 
     final session = ++_session;
     _stopProgressiveSources();
@@ -404,6 +409,15 @@ class TvNativePlayer {
           playing: args['playing'] as bool? ?? true,
           completed: args['completed'] as bool? ?? false,
         );
+        if (duration > 0 && (!_discordAnnounced || _discordLastEpisode != index)) {
+          _announceWatching(
+            _episodes[index],
+            positionMs: position,
+            durationMs: duration,
+            playing: args['playing'] as bool? ?? true,
+            episodeIndex: index,
+          );
+        }
         return null;
       case 'setCategory':
         // The native player switched sub/dub — remember it for this title so the
@@ -940,17 +954,28 @@ class TvNativePlayer {
   /// launch and on every episode switch — same shape as the phone player
   /// (player_controller.dart). No-op when Discord isn't wired up / a title is
   /// missing; the service itself also drops it when disabled/incognito.
+  static ProviderType _resolvedMediaType() {
+    final regType = sl.isRegistered<ProviderRegistry>()
+        ? sl<ProviderRegistry>().entryFor(_sourceId)?.type
+        : null;
+    if (regType != null) return regType;
+    return (_skipTitle != null || _malId != null)
+        ? ProviderType.anime
+        : ProviderType.movie;
+  }
+
   static void _announceWatching(
     Episode ep, {
     int positionMs = 0,
     int durationMs = 0,
     bool playing = true,
+    int? episodeIndex,
   }) {
     if (_showTitle.isEmpty || !sl.isRegistered<DiscordRpc>()) return;
     if (durationMs <= 0) return;
-    final mediaType = (_skipTitle != null || _malId != null)
-        ? ProviderType.anime
-        : ProviderType.movie;
+    if (episodeIndex != null) _discordLastEpisode = episodeIndex;
+    _discordAnnounced = true;
+    final mediaType = _resolvedMediaType();
     unawaited(
       sl<DiscordRpc>().setWatching(
         title: _showTitle,
@@ -968,6 +993,8 @@ class TvNativePlayer {
   /// Drop Watching when the player exits so the profile status actually
   /// disappears (the detail screen underneath will not re-fire browsing).
   static void _announceBrowsing() {
+    _discordLastEpisode = -1;
+    _discordAnnounced = false;
     if (!sl.isRegistered<DiscordRpc>()) return;
     sl<DiscordRpc>().clear(delay: DiscordRpc.playerExitClearDelay);
   }
