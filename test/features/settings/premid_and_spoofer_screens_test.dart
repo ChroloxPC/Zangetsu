@@ -126,7 +126,7 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: RoxyRpcSettingsScreen()));
     await tester.pumpAndSettle();
 
-    expect(find.text('Custom Status & Emoji'), findsOneWidget);
+    expect(find.text('CUSTOM STATUS & EMOJI'), findsOneWidget);
     expect(find.text('Enable Game Spoofing'), findsOneWidget);
     expect(find.text('Enable Custom RPC'), findsOneWidget);
 

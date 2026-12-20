@@ -7,9 +7,17 @@ class _Gateway extends DiscordGateway {
   final statuses = <String>[];
 
   @override
-  void setPresence(DiscordActivity? activity, {String status = 'online'}) {
+  void setPresence(
+    DiscordActivity? activity, {
+    String status = 'online',
+    List<Map<String, dynamic>> extraActivities = const [],
+  }) {
     statuses.add(status);
-    super.setPresence(activity, status: status);
+    super.setPresence(
+      activity,
+      status: status,
+      extraActivities: extraActivities,
+    );
   }
 }
 

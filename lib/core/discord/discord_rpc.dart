@@ -175,9 +175,10 @@ class DiscordRpc extends ChangeNotifier {
       await _maybeBox?.put('username', uname);
       await _maybeBox?.put('displayName', disp);
       await _maybeBox?.put('avatarUrl', avatar);
-      await platformSpoofer.setUserToken(token);
-      await setEnabled(true);
+      _enabled = true;
+      await _maybeBox?.put('enabled', true);
       await _disconnect();
+      await platformSpoofer.setUserToken(token);
       if (_canRun) {
         await _applyIdleOrMedia();
         unawaited(_connect());
