@@ -33,7 +33,6 @@ import '../../core/playback/subtitle_search_service.dart';
 import '../../core/playback/title_prefs.dart';
 import '../../core/playback/tv_playback_tracker.dart';
 import '../../core/playback/tv_track_helpers.dart';
-import '../../core/provider/provider_registry.dart';
 import '../../core/repository/catalogue_repository.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/torrent/torrent_prefs.dart';
@@ -538,14 +537,9 @@ class _TvExoPlayerScreenState extends State<TvExoPlayerScreen> {
         !sl.isRegistered<DiscordRpc>()) {
       return;
     }
-    final regType = sl.isRegistered<ProviderRegistry>()
-        ? sl<ProviderRegistry>().entryFor(widget.sourceId)?.type
-        : null;
-    final mediaType =
-        regType ??
-        ((widget.scrobbleTitle != null || widget.malId != null)
-            ? ProviderType.anime
-            : ProviderType.movie);
+    final mediaType = (widget.scrobbleTitle != null || widget.malId != null)
+        ? ProviderType.anime
+        : ProviderType.movie;
     unawaited(
       sl<DiscordRpc>().setWatching(
         title: title,

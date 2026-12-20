@@ -16,7 +16,6 @@ import '../../core/playback/playback_prefs.dart';
 import '../../core/playback/title_prefs.dart';
 import '../../core/playback/resume_store.dart';
 import '../../core/playback/skip_service.dart';
-import '../../core/provider/provider_registry.dart';
 import '../../core/playback/source_selection.dart';
 import '../../core/playback/subtitle_encode_skew.dart';
 import '../../core/playback/subtitle_font_stage.dart';
@@ -954,15 +953,10 @@ class TvNativePlayer {
   /// launch and on every episode switch — same shape as the phone player
   /// (player_controller.dart). No-op when Discord isn't wired up / a title is
   /// missing; the service itself also drops it when disabled/incognito.
-  static ProviderType _resolvedMediaType() {
-    final regType = sl.isRegistered<ProviderRegistry>()
-        ? sl<ProviderRegistry>().entryFor(_sourceId)?.type
-        : null;
-    if (regType != null) return regType;
-    return (_skipTitle != null || _malId != null)
-        ? ProviderType.anime
-        : ProviderType.movie;
-  }
+  static ProviderType _resolvedMediaType() =>
+      (_skipTitle != null || _malId != null)
+          ? ProviderType.anime
+          : ProviderType.movie;
 
   static void _announceWatching(
     Episode ep, {
