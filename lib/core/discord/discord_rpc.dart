@@ -223,7 +223,7 @@ class DiscordRpc extends ChangeNotifier {
         notifyListeners();
       },
       onAuthFailure: () async {
-        lastAuthError =
+        lastAuthError ??=
             'Discord rejected the user token. Please check and re-enter it.';
         finishAuth(null);
         notifyListeners();
@@ -776,7 +776,7 @@ class DiscordRpc extends ChangeNotifier {
         notifyListeners();
       },
       onAuthFailure: () async {
-        lastAuthError =
+        lastAuthError ??=
             'Discord rejected the user token. Please re-enter a valid token.';
         notifyListeners();
       },

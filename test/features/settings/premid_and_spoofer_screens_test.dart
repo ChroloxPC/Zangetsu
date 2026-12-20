@@ -150,7 +150,11 @@ void main() {
       expect(find.text(p.label), findsOneWidget);
     }
 
+    expect(rpc.platformSpoofer.selectedPlatforms, isEmpty);
     await tester.scrollUntilVisible(find.text('Spoof All Platforms'), -200);
+    await tester.tap(find.text('Spoof All Platforms'));
+    await tester.pumpAndSettle();
+    expect(rpc.platformSpoofer.selectedPlatforms.length, SpoofPlatform.values.length);
     await tester.tap(find.text('Spoof All Platforms'));
     await tester.pumpAndSettle();
     expect(rpc.platformSpoofer.selectedPlatforms, isEmpty);
