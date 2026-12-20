@@ -167,7 +167,7 @@ Map<String, dynamic>? buildCustomStatusActivity({
     'name': 'Custom Status',
     // Single space prevents Discord from falling back to literal "Custom Status".
     'state': text.isEmpty ? ' ' : text,
-    if (parsedEmoji != null) 'emoji': parsedEmoji,
+    'emoji': ?parsedEmoji,
   };
 }
 

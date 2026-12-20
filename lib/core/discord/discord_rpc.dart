@@ -44,7 +44,6 @@ class DiscordRpc extends ChangeNotifier {
     if (!Hive.isBoxOpen(boxName)) await openBoxSafely(boxName);
   }
 
-  Box get _box => Hive.box(boxName);
   Box? get _maybeBox => Hive.isBoxOpen(boxName) ? Hive.box(boxName) : null;
 
   String? lastAuthError;
@@ -589,7 +588,7 @@ class DiscordRpc extends ChangeNotifier {
       customStatus: roxy.customStatus,
       emoji: roxy.customEmoji,
     );
-    return [if (customStatus != null) customStatus];
+    return [?customStatus];
   }
 
   List<Map<String, dynamic>> _currentSerializedActivities() {

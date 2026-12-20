@@ -582,7 +582,7 @@ class _PreMiDSettingsScreenState extends State<PreMiDSettingsScreen> {
                   ClipRRect(
                     borderRadius: BorderRadius.circular(10),
                     child: Image.network(
-                      spec.largeImageUrl ?? DiscordConfig.appLogoUrl,
+                      spec.largeImageUrl ?? DiscordConfig.premidViewingIconUrl,
                       width: 68,
                       height: 68,
                       fit: BoxFit.cover,

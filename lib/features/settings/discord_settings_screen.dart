@@ -6,7 +6,6 @@ import '../../core/discord/discord_config.dart';
 import '../../core/discord/discord_gateway.dart';
 import '../../core/discord/discord_rpc.dart';
 import '../../core/discord/premid_presence.dart';
-import '../../core/models/provider_info.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../core/ui/app_dialog.dart';

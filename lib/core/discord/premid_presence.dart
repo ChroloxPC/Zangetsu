@@ -346,7 +346,7 @@ PreMiDActivitySpec? buildPreMiDBrowsingSpec(
       ? config.netflixLogoUrl
       : isAnime
       ? DiscordConfig.crunchyrollLogoUrl
-      : DiscordConfig.appLogoUrl;
+      : DiscordConfig.premidViewingIconUrl;
 
   if (config.privacyMode) {
     return PreMiDActivitySpec(
