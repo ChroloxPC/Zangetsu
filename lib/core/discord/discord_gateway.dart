@@ -17,9 +17,22 @@ import 'discord_presence.dart';
 /// (op 9) it calls [onAuthFailure] so the owner can refresh and rotate the
 /// token on the live socket via [updateToken] instead of reconnecting blind.
 class DiscordGateway {
-  DiscordGateway(this._token, {this.onAuthFailure});
+  DiscordGateway(
+    this._token, {
+    this.onAuthFailure,
+    this.capabilities = 0,
+    Map<String, String>? properties,
+  }) : _properties =
+           properties ??
+           const {
+             'os': 'Android',
+             'browser': 'Discord Android',
+             'device': DiscordConfig.appName,
+           };
   String _token;
   final Future<void> Function()? onAuthFailure;
+  final int capabilities;
+  final Map<String, String> _properties;
 
   WebSocketChannel? _ch;
   StreamSubscription<dynamic>? _sub;
@@ -104,14 +117,10 @@ class DiscordGateway {
       'op': 2,
       'd': {
         'token': _token,
-        'capabilities': 0,
-        'properties': {
-          'os': 'Android',
-          'browser': 'Discord Android',
-          'device': DiscordConfig.appName,
-        },
+        'capabilities': capabilities,
+        'properties': _properties,
         'presence': {
-          'status': 'online',
+          'status': _pendingStatus,
           'since': 0,
           'activities': [],
           'afk': false,

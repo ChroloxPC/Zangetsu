@@ -537,6 +537,9 @@ class _TvExoPlayerScreenState extends State<TvExoPlayerScreen> {
         !sl.isRegistered<DiscordRpc>()) {
       return;
     }
+    final mediaType = (widget.scrobbleTitle != null || widget.malId != null)
+        ? ProviderType.anime
+        : ProviderType.movie;
     unawaited(
       sl<DiscordRpc>().setWatching(
         title: title,
@@ -545,13 +548,13 @@ class _TvExoPlayerScreenState extends State<TvExoPlayerScreen> {
         position: Duration(milliseconds: c?.position.value ?? 0),
         duration: Duration(milliseconds: c?.duration.value ?? 0),
         playing: !_discordPaused,
+        mediaType: mediaType,
+        isSeries: widget.tmdbIsTv || _episodes.length > 1,
         openUrl: ShareLink.watchUrl(
           sourceId: widget.sourceId,
           url: widget.showUrl,
           title: title,
-          type: (widget.scrobbleTitle != null || widget.malId != null)
-              ? ProviderType.anime
-              : ProviderType.movie,
+          type: mediaType,
           cover: widget.cover,
         ),
       ),

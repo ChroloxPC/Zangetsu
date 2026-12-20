@@ -587,6 +587,19 @@ class _ZRepoSectionState extends State<_ZRepoSection> {
 
   @override
   Widget build(BuildContext context) {
+    final visibleSources = [
+      for (final s in repo.sources)
+        if ((!s.nsfw || sl<PlaybackPrefs>().nsfwSources) &&
+            sourceSearchMatches(widget.query, s.name, s.lang))
+          s,
+    ];
+    final uninstalledSources = [
+      for (final s in visibleSources)
+        if (!installedKeys.contains(
+          ProviderRegistry.providerKey(repo.url, s.id),
+        ))
+          s,
+    ];
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
       clipBehavior: Clip.antiAlias,
@@ -645,6 +658,16 @@ class _ZRepoSectionState extends State<_ZRepoSection> {
                     ),
                   ),
                 ),
+                if (uninstalledSources.isNotEmpty)
+                  RepoInstallAllButton(
+                    count: uninstalledSources.length,
+                    onPressed: () => context.read<SourcesBloc>().add(
+                      RepoSourcesInstalled(
+                        repo.url,
+                        sources: uninstalledSources,
+                      ),
+                    ),
+                  ),
                 if (_updateCount > 0)
                   TextButton.icon(
                     onPressed: () =>
@@ -663,6 +686,14 @@ class _ZRepoSectionState extends State<_ZRepoSection> {
                   color: AppColors.surface2,
                   onSelected: (v) {
                     if (v == 'remove') _remove(context);
+                    if (v == 'install_all') {
+                      context.read<SourcesBloc>().add(
+                        RepoSourcesInstalled(
+                          repo.url,
+                          sources: uninstalledSources,
+                        ),
+                      );
+                    }
                     if (v == 'update') {
                       context.read<SourcesBloc>().add(RepoUpdated(repo.url));
                     }
@@ -671,6 +702,14 @@ class _ZRepoSectionState extends State<_ZRepoSection> {
                     }
                   },
                   itemBuilder: (_) => [
+                    if (uninstalledSources.isNotEmpty)
+                      PopupMenuItem(
+                        value: 'install_all',
+                        child: Text(
+                          'Install all (${uninstalledSources.length})',
+                          style: AppText.body.copyWith(color: AppColors.accent),
+                        ),
+                      ),
                     PopupMenuItem(
                       value: 'refresh',
                       child: Text(

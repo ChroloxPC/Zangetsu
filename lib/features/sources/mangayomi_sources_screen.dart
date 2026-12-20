@@ -37,6 +37,7 @@ class _MangayomiSourcesScreenState extends State<MangayomiSourcesScreen>
   late final TabController _tabs;
   late final TabController _typeTabs;
   final Set<String> _loading = {};
+  final Map<Uri, int> _installingRepos = {};
   final Map<Uri, Object> _errors = {};
   String _query = '';
   int _typeIndex = 0;
@@ -282,6 +283,45 @@ class _MangayomiSourcesScreenState extends State<MangayomiSourcesScreen>
     } finally {
       if (mounted) setState(() => _loading.remove(key));
     }
+  }
+
+  Future<void> _installAllForRepo(
+    Uri repository,
+    List<MangayomiSource> pending,
+  ) async {
+    if (_installingRepos.containsKey(repository) || pending.isEmpty) return;
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _installingRepos[repository] = 0);
+    var done = 0;
+    try {
+      for (final source in pending) {
+        if (mounted) setState(() => _loading.add(source.key));
+        try {
+          await _manager.install(source);
+          done++;
+        } catch (_) {}
+        if (mounted) {
+          setState(() {
+            _loading.remove(source.key);
+            _installingRepos[repository] =
+                (_installingRepos[repository] ?? 0) + 1;
+          });
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _installingRepos.remove(repository));
+    }
+    messenger
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            done == pending.length
+                ? 'Installed $done extension${done == 1 ? '' : 's'}'
+                : 'Installed $done of ${pending.length} extensions',
+          ),
+        ),
+      );
   }
 
   Future<void> _openSettings(MangayomiSource source) async {
@@ -684,6 +724,14 @@ class _MangayomiSourcesScreenState extends State<MangayomiSourcesScreen>
         .map((source) => _contentType(source.contentType))
         .toSet();
     final expanded = !_collapsedRepositories.contains(repository);
+    final uninstalled = error == null
+        ? [
+            for (final s in sources)
+              if (_manager.get(s.key)?.source == null) s,
+          ]
+        : const <MangayomiSource>[];
+    final installingRepo = _installingRepos.containsKey(repository);
+    final installDone = _installingRepos[repository];
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
       clipBehavior: Clip.antiAlias,
@@ -749,6 +797,14 @@ class _MangayomiSourcesScreenState extends State<MangayomiSourcesScreen>
                     ),
                   ),
                 ),
+                if (uninstalled.isNotEmpty)
+                  RepoInstallAllButton(
+                    count: uninstalled.length,
+                    busy: installingRepo,
+                    progressDone: installDone,
+                    onPressed: () =>
+                        _installAllForRepo(repository, uninstalled),
+                  ),
                 PopupMenuButton<String>(
                   tooltip: 'Repository actions',
                   color: AppColors.surface2,
@@ -757,17 +813,29 @@ class _MangayomiSourcesScreenState extends State<MangayomiSourcesScreen>
                     color: AppColors.textSecondary,
                   ),
                   onSelected: (action) {
+                    if (action == 'install_all') {
+                      _installAllForRepo(repository, uninstalled);
+                    }
                     if (action == 'check') {
                       _refreshRepositories(repository: repository);
                     }
                     if (action == 'remove') _removeRepository(repository);
                   },
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(
+                  itemBuilder: (_) => [
+                    if (uninstalled.isNotEmpty)
+                      PopupMenuItem(
+                        value: 'install_all',
+                        enabled: !installingRepo,
+                        child: Text(
+                          'Install all (${uninstalled.length})',
+                          style: TextStyle(color: AppColors.accent),
+                        ),
+                      ),
+                    const PopupMenuItem(
                       value: 'check',
                       child: Text('Check for updates'),
                     ),
-                    PopupMenuItem(
+                    const PopupMenuItem(
                       value: 'remove',
                       child: Text('Remove repository'),
                     ),

@@ -948,6 +948,9 @@ class TvNativePlayer {
   }) {
     if (_showTitle.isEmpty || !sl.isRegistered<DiscordRpc>()) return;
     if (durationMs <= 0) return;
+    final mediaType = (_skipTitle != null || _malId != null)
+        ? ProviderType.anime
+        : ProviderType.movie;
     unawaited(
       sl<DiscordRpc>().setWatching(
         title: _showTitle,
@@ -956,6 +959,8 @@ class TvNativePlayer {
         position: Duration(milliseconds: positionMs),
         duration: Duration(milliseconds: durationMs),
         playing: playing,
+        mediaType: mediaType,
+        isSeries: _skipIsTv || _episodes.length > 1,
       ),
     );
   }

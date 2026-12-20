@@ -600,8 +600,43 @@ class _CsScreenTvRepoSection extends StatefulWidget {
 class _CsScreenTvRepoSectionState extends State<_CsScreenTvRepoSection> {
   bool _expanded = true;
   bool _fetching = false;
+  bool _installingAll = false;
+  int _installDone = 0;
 
   CsRepoGroup get group => widget.group;
+
+  Future<void> _installAll(List<CsPluginMeta> pending) async {
+    if (_installingAll || pending.isEmpty || group.url.isEmpty) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final manager = sl<CloudStreamManager>();
+    setState(() {
+      _installingAll = true;
+      _installDone = 0;
+    });
+    var installed = 0;
+    try {
+      for (final plugin in pending) {
+        try {
+          await manager.installPlugin(plugin, repoUrl: group.url);
+          installed++;
+        } catch (_) {}
+        if (mounted) setState(() => _installDone++);
+      }
+    } finally {
+      if (mounted) setState(() => _installingAll = false);
+    }
+    messenger
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            installed == pending.length
+                ? 'Installed $installed source${installed == 1 ? '' : 's'}'
+                : 'Installed $installed of ${pending.length} sources',
+          ),
+        ),
+      );
+  }
 
   @override
   void initState() {
@@ -722,6 +757,16 @@ class _CsScreenTvRepoSectionState extends State<_CsScreenTvRepoSection> {
                 ),
               )
               .length;
+    final uninstalled = isOther
+        ? const <CsPluginMeta>[]
+        : [
+            for (final p in catalog)
+              if (!manager.isPluginInstalled(
+                p.internalName,
+                repoUrl: group.url,
+              ))
+                p,
+          ];
     final subtitle = isOther
         ? '${group.sources.length} installed'
         : (catalog.isEmpty
@@ -800,6 +845,37 @@ class _CsScreenTvRepoSectionState extends State<_CsScreenTvRepoSection> {
                       spacing: 8,
                       runSpacing: 4,
                       children: [
+                        if (uninstalled.isNotEmpty)
+                          TvListFocusable(
+                            onTap: _installingAll
+                                ? null
+                                : () => _installAll(uninstalled),
+                            semanticLabel:
+                                '$title, install all (${uninstalled.length})',
+                            child: ExcludeSemantics(
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AppColors.accent.withValues(
+                                    alpha: 0.16,
+                                  ),
+                                  borderRadius: BorderRadius.circular(20),
+                                ),
+                                child: Text(
+                                  _installingAll
+                                      ? 'Installing $_installDone/${uninstalled.length}…'
+                                      : 'Install all (${uninstalled.length})',
+                                  style: AppText.caption.copyWith(
+                                    color: AppColors.accent,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
                         if (updates.isNotEmpty)
                           TvListFocusable(
                             onTap: _applyUpdates,

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/anilist/anilist_service.dart';
 import '../../core/di/injector.dart';
+import '../../core/discord/discord_platform_spoofer.dart';
 import '../../core/discord/discord_rpc.dart';
 import '../../core/platform/apple_tv.dart';
 import '../../core/theme/app_colors.dart';
@@ -14,7 +15,9 @@ import '../../core/ui/settings_widgets.dart';
 import '../../l10n/l10n.dart';
 import '../../l10n/ui_strings.dart';
 import '../auth/tv_tracker_connect_screen.dart';
+import 'discord_platform_spoofer_screen.dart';
 import 'discord_settings_screen.dart';
+import 'premid_settings_screen.dart';
 import 'tracker_settings_screen.dart';
 
 typedef _TrackerRow = ({String id, String name, Tracker tracker});
@@ -151,6 +154,37 @@ class _ConnectedServicesScreenState extends State<ConnectedServicesScreen> {
                         ),
                       ),
                       onTap: () => _open(const DiscordSettingsScreen()),
+                    ),
+                    SettingsTile(
+                      icon: Icons.extension_rounded,
+                      title: 'PreMiD',
+                      subtitle:
+                          'Crunchyroll (Anime), Netflix (Movie/TV), 📖 Reading',
+                      subtitleMaxLines: 2,
+                      trailing: Text(
+                        discord.premidEnabled ? 'Active' : 'Inactive',
+                        style: AppText.caption.copyWith(
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                      onTap: () => _open(const PreMiDSettingsScreen()),
+                    ),
+                    SettingsTile(
+                      icon: Icons.devices_rounded,
+                      title: 'Device Spoofer',
+                      subtitle:
+                          'Spoof Desktop, Web, iOS, Android, Xbox, PS5 & VR',
+                      subtitleMaxLines: 2,
+                      trailing: Text(
+                        discord.platformSpoofer.enabled
+                            ? '${discord.platformSpoofer.readyCount}/${discord.platformSpoofer.selectedPlatforms.length}'
+                            : '${discord.platformSpoofer.selectedPlatforms.length}/${SpoofPlatform.values.length}',
+                        style: AppText.caption.copyWith(
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                      onTap: () =>
+                          _open(const DiscordPlatformSpooferScreen()),
                     ),
                   ],
                 ),

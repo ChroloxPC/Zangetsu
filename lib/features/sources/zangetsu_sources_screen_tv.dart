@@ -704,6 +704,19 @@ class _ZTvRepoGroupState extends State<_ZTvRepoGroup> {
   @override
   Widget build(BuildContext context) {
     final updateCount = _updateCount;
+    final visibleSources = [
+      for (final s in repo.sources)
+        if ((!s.nsfw || sl<PlaybackPrefs>().nsfwSources) &&
+            sourceSearchMatches(widget.query, s.name, s.lang))
+          s,
+    ];
+    final uninstalledSources = [
+      for (final s in visibleSources)
+        if (!widget.installedKeys.contains(
+          ProviderRegistry.providerKey(repo.url, s.id),
+        ))
+          s,
+    ];
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
       clipBehavior: Clip.none,
@@ -798,6 +811,36 @@ class _ZTvRepoGroupState extends State<_ZTvRepoGroup> {
                           ),
                         ),
                       ),
+                      if (uninstalledSources.isNotEmpty)
+                        TvListFocusable(
+                          onTap: () => context.read<SourcesBloc>().add(
+                            RepoSourcesInstalled(
+                              repo.url,
+                              sources: uninstalledSources,
+                            ),
+                          ),
+                          semanticLabel:
+                              '${repo.displayName}, install all (${uninstalledSources.length})',
+                          child: ExcludeSemantics(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 6,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.accent.withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: Text(
+                                'Install all (${uninstalledSources.length})',
+                                style: AppText.caption.copyWith(
+                                  color: AppColors.accent,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                       if (updateCount > 0)
                         TvListFocusable(
                           onTap: () => context.read<SourcesBloc>().add(

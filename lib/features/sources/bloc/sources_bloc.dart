@@ -32,6 +32,7 @@ class SourcesBloc extends Bloc<SourcesEvent, SourcesState> {
     on<SourceInstalled>(_onInstalled);
     on<SourceUpdated>(_onUpdated);
     on<RepoUpdated>(_onRepoUpdated);
+    on<RepoSourcesInstalled>(_onRepoSourcesInstalled);
     on<SourceUninstalled>(_onUninstalled);
     on<SourceEnabledToggled>(_onEnabledToggled);
     on<RepoAdded>(_onRepoAdded);
@@ -197,6 +198,57 @@ class SourcesBloc extends Bloc<SourcesEvent, SourcesState> {
       updated > 0
           ? 'Updated $updated source${updated == 1 ? '' : 's'} in ${repo.displayName}'
           : '${repo.displayName} is already up to date',
+    );
+  }
+
+  /// Installs every not-yet-installed source in [event.repoUrl].
+  Future<void> _onRepoSourcesInstalled(
+    RepoSourcesInstalled event,
+    Emitter<SourcesState> emit,
+  ) async {
+    if (_blocked(emit)) return;
+    final repo = _repos.get(event.repoUrl);
+    if (repo == null) return;
+    final installedKeys = <String>{
+      for (final e in _registry.getAll())
+        ProviderRegistry.providerKey(e.originRepoUrl, e.name),
+    };
+    final candidates = event.sources ?? repo.sources;
+    final pending = <RepoSource>[
+      for (final s in candidates)
+        if (!installedKeys.contains(
+          ProviderRegistry.providerKey(repo.url, s.id),
+        ))
+          s,
+    ];
+    if (pending.isEmpty) {
+      _emitNotice(
+        emit,
+        'All sources in ${repo.displayName} are already installed',
+      );
+      return;
+    }
+    var count = 0;
+    for (final source in pending) {
+      try {
+        await _registry.install(
+          sourceId: source.id,
+          fileUrl: _repos.resolveFileUrl(repo, source),
+          logoUrl: ProviderReposRegistry.resolveLogoUrl(repo, source) ?? '',
+          repoUrl: repo.url,
+          displayName: source.name,
+          version: source.version,
+          force: true,
+          claim: false,
+        );
+        count++;
+      } catch (_) {}
+    }
+    _emitNotice(
+      emit,
+      count == pending.length
+          ? 'Installed $count source${count == 1 ? '' : 's'} from ${repo.displayName}'
+          : 'Installed $count of ${pending.length} sources from ${repo.displayName}',
     );
   }
 

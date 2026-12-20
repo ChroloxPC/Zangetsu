@@ -47,6 +47,17 @@ class RepoUpdated extends SourcesEvent {
   List<Object?> get props => [repoUrl];
 }
 
+/// Install every not-yet-installed source in [repoUrl] ("Install all").
+/// When [sources] is provided, only those entries are installed (e.g.
+/// filtered by search or NSFW preferences).
+class RepoSourcesInstalled extends SourcesEvent {
+  const RepoSourcesInstalled(this.repoUrl, {this.sources});
+  final String repoUrl;
+  final List<RepoSource>? sources;
+  @override
+  List<Object?> get props => [repoUrl, sources];
+}
+
 /// Re-fetch a repo's manifest so newer source versions become visible
 /// (Check for updates).
 class RepoRefreshed extends SourcesEvent {

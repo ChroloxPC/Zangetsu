@@ -17,6 +17,7 @@ import '../../core/theme/app_text.dart';
 import '../../core/ui/app_dialog.dart';
 import '../../core/ui/states.dart';
 import 'sources_search_field.dart';
+import 'sources_ui.dart';
 import '../../l10n/l10n.dart';
 
 /// Hive box name for persisted Mihon repo URLs.
@@ -229,6 +230,8 @@ class _MihonRepoSectionState extends State<_MihonRepoSection> {
   bool _expanded = true;
   bool _checking = false;
   bool _updating = false;
+  bool _installingAll = false;
+  int _installDone = 0;
 
   // Local installed-state cache for instant UI feedback after install/uninstall.
   final Set<String> _installedPkgs = {};
@@ -369,7 +372,7 @@ class _MihonRepoSectionState extends State<_MihonRepoSection> {
   /// path calls [MihonExtensionService.installFromRepo], which never throws
   /// and instead returns an empty list on failure — that emptiness is what we
   /// key success off of.
-  Future<bool> _applyOne(AniyomiRepoEntry entry, MihonManager mgr) async {
+  Future<bool> _applyOne(AniyomiRepoEntry entry, MihonManager? mgr) async {
     if (widget.installFn != null) {
       await widget.installFn!(entry);
       return true;
@@ -379,6 +382,41 @@ class _MihonRepoSectionState extends State<_MihonRepoSection> {
       manager: mgr,
     );
     return providers.isNotEmpty;
+  }
+
+  Future<void> _installAll(List<AniyomiRepoEntry> pending) async {
+    if (_installingAll || pending.isEmpty) return;
+    final mgr = _manager;
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() {
+      _installingAll = true;
+      _installDone = 0;
+    });
+    var done = 0;
+    try {
+      for (final entry in pending) {
+        try {
+          if (await _applyOne(entry, mgr)) {
+            _installedPkgs.add(entry.pkg);
+            done++;
+          }
+        } catch (_) {}
+        if (mounted) setState(() => _installDone++);
+      }
+    } finally {
+      if (mounted) setState(() => _installingAll = false);
+    }
+    messenger
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            done == pending.length
+                ? 'Installed $done extension${done == 1 ? '' : 's'}'
+                : 'Installed $done of ${pending.length} extensions',
+          ),
+        ),
+      );
   }
 
   /// Applies every pending update for this repo (re-installs each newer entry)
@@ -429,6 +467,12 @@ class _MihonRepoSectionState extends State<_MihonRepoSection> {
         _filteredEntries.isEmpty) {
       return const SizedBox.shrink();
     }
+    final uninstalled = (!_fetching && _fetchError == null)
+        ? [
+            for (final e in _filteredEntries)
+              if (!_isInstalled(e.pkg)) e,
+          ]
+        : const <AniyomiRepoEntry>[];
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
       clipBehavior: Clip.antiAlias,
@@ -491,6 +535,13 @@ class _MihonRepoSectionState extends State<_MihonRepoSection> {
                     ),
                   ),
                 ),
+                if (uninstalled.isNotEmpty)
+                  RepoInstallAllButton(
+                    count: uninstalled.length,
+                    busy: _installingAll,
+                    progressDone: _installingAll ? _installDone : null,
+                    onPressed: () => _installAll(uninstalled),
+                  ),
                 // "N updates" pill when this repo has installed extensions
                 // with a newer version available (tap → update all). Hidden
                 // entirely when the manager isn't DI-registered (tests).
@@ -538,6 +589,7 @@ class _MihonRepoSectionState extends State<_MihonRepoSection> {
                   ),
                   color: AppColors.surface2,
                   onSelected: (v) {
+                    if (v == 'install_all') _installAll(uninstalled);
                     if (v == 'refresh') _fetchCatalog();
                     if (v == 'check' && !_checking) _checkForUpdates();
                     if (v == 'update_all') _updateAll();
@@ -550,6 +602,17 @@ class _MihonRepoSectionState extends State<_MihonRepoSection> {
                     final pendingUpdates =
                         mgr?.updatesFor(widget.url) ?? const [];
                     return [
+                      if (uninstalled.isNotEmpty)
+                        PopupMenuItem(
+                          value: 'install_all',
+                          enabled: !_installingAll,
+                          child: Text(
+                            'Install all (${uninstalled.length})',
+                            style: AppText.body.copyWith(
+                              color: AppColors.accent,
+                            ),
+                          ),
+                        ),
                       PopupMenuItem(
                         value: 'refresh',
                         child: Text(

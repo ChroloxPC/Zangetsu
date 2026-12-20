@@ -8,28 +8,33 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:watch_app/core/hive/safe_box.dart';
 import 'package:hive/hive.dart';
 
+import '../models/provider_info.dart';
 import '../platform/apple_tv.dart';
 import '../privacy/incognito_mode.dart';
 import 'discord_auth.dart';
 import 'discord_config.dart';
 import 'discord_gateway.dart';
-import 'discord_sdk_gateway.dart';
+import 'discord_platform_spoofer.dart';
 import 'discord_presence.dart';
-import 'discord_token_store.dart';
+import 'discord_sdk_gateway.dart';
+import 'premid_presence.dart';
 
 /// Orchestrates Discord Rich Presence: holds the Gateway connection, the opt-in
-/// toggle, and builds the "watching" / "browsing" presence. Stays connected
-/// through Android `paused` (the video player routinely fires that). Clears on
-/// player exit, disable, incognito, or process detach.
+/// toggle, and builds the "watching" / "browsing" / "reading" presence
+/// (including optional PreMiD Crunchyroll / Netflix / 📖 Reading spoofs and
+/// multi-platform device spoofing). Stays connected through Android `paused`
+/// (the video player routinely fires that). Clears on player exit, disable,
+/// incognito, or process detach.
 ///
 /// Login is OAuth2 + PKCE in the external browser (same pattern as the MAL
 /// tracker): no client secret, short-lived access token with a stored refresh
-/// token, profile from /users/@me. The old WebView token scraper is gone —
-/// scraping a user token breaks whenever Discord renames a webpack chunk, and
-/// user tokens are one ToS complaint away from a banned account.
+/// token, profile from /users/@me. An optional user token may also be provided
+/// explicitly by the user inside Device Spoofer settings.
 class DiscordRpc {
-  DiscordRpc(this._dio);
+  DiscordRpc(this._dio, {DiscordPlatformSpoofer? platformSpoofer})
+    : platformSpoofer = platformSpoofer ?? DiscordPlatformSpoofer();
   final Dio _dio;
+  final DiscordPlatformSpoofer platformSpoofer;
 
   static const String boxName = 'discord';
 
@@ -38,6 +43,7 @@ class DiscordRpc {
   }
 
   Box get _box => Hive.box(boxName);
+  Box? get _maybeBox => Hive.isBoxOpen(boxName) ? Hive.box(boxName) : null;
 
   final AppLinks _appLinks = AppLinks();
   StreamSubscription<Uri>? _linkSub;
@@ -49,12 +55,15 @@ class DiscordRpc {
   String? lastAuthError;
 
   DiscordGateway? _gateway;
+  bool _gatewayUsingUserToken = false;
   String? _accessToken;
   bool _enabled = false;
   bool _foreground = true;
   DiscordActivity? _current;
   int _presenceRevision = 0;
-  final Map<String, String> _assetCache = {}; // posterUrl -> "mp:..." key
+  int? _readingSessionStartMs;
+  String? _readingSessionKey;
+  final Map<String, String> _assetCache = {}; // "appId|url" -> "mp:..." key
   Timer? _clearTimer;
   Timer? _presenceSendTimer;
 
@@ -65,6 +74,10 @@ class DiscordRpc {
 
   bool get enabled => _enabled;
   bool get loggedIn => _accessToken != null && _accessToken!.isNotEmpty;
+  bool get _hasUserTokenRpc =>
+      premidConfig.enabled &&
+      premidConfig.useUserTokenForRpc &&
+      platformSpoofer.hasUserToken;
 
   /// Account profile from /users/@me (username, display name, avatar).
   String get username => _box.get('username', defaultValue: '') as String;
@@ -74,26 +87,29 @@ class DiscordRpc {
   /// Opt-in + credentials. Sending is not gated on Android `paused` — the
   /// player leaves Flutter paused for the whole episode.
   bool get _allowed =>
-      _enabled && loggedIn && DiscordConfig.configured && !IncognitoMode.on;
+      _enabled &&
+      (loggedIn || _hasUserTokenRpc) &&
+      DiscordConfig.configured &&
+      !IncognitoMode.on;
 
   bool get _canRun => _allowed;
 
   String get _skipReason {
     if (!DiscordConfig.configured) return 'app id not configured';
-    if (!loggedIn) return 'not logged in';
+    if (!loggedIn && !_hasUserTokenRpc) return 'not logged in';
     if (!_enabled) return 'rich presence toggle off';
     if (IncognitoMode.on) return 'incognito';
     return 'ok';
   }
 
   /// Load persisted state + connect if everything's ready. Call at startup.
-  /// Also retires any WebView-scraped user token left in secure storage: the
-  /// OAuth session (Hive box) is the only credential now, and a leftover raw
-  /// token must never silently keep self-botting.
   Future<void> start() async {
     _enabled = _box.get('enabled', defaultValue: false) as bool;
     _accessToken = _box.get('accessToken') as String?;
-    await DiscordTokenStore.clear();
+    await platformSpoofer.init(
+      status: presenceStatus,
+      incognito: IncognitoMode.on,
+    );
     // Incognito pauses presence: flipping it on drops the connection, off resumes.
     IncognitoMode.notifier.addListener(_onIncognitoChanged);
     debugPrint(
@@ -106,6 +122,7 @@ class DiscordRpc {
 
   void _onIncognitoChanged() {
     debugPrint('[discord] incognito=${IncognitoMode.on}');
+    unawaited(platformSpoofer.setIncognito(IncognitoMode.on));
     if (_canRun) {
       unawaited(_connect());
     } else {
@@ -400,6 +417,7 @@ class DiscordRpc {
     _foreground = true;
     debugPrint('[discord] foreground');
     if (_canRun) unawaited(_connect());
+    unawaited(platformSpoofer.setSuspended(false));
   }
 
   /// Flutter `paused` — keep the gateway. Native video surfaces trigger this
@@ -413,6 +431,7 @@ class DiscordRpc {
     _foreground = false;
     debugPrint('[discord] detached — clearing presence + disconnect');
     unawaited(_disconnect());
+    unawaited(platformSpoofer.setSuspended(true));
   }
 
   // ── Presence ──────────────────────────────────────────────────────────────
@@ -441,12 +460,88 @@ class DiscordRpc {
   bool get browsingShowsTitle =>
       _box.get('browsingTitle', defaultValue: true) as bool;
 
+  // ── PreMiD settings ───────────────────────────────────────────────────────
+  bool get premidEnabled =>
+      _maybeBox?.get('premidEnabled', defaultValue: false) as bool? ?? false;
+
+  PreMiDConfig get premidConfig {
+    final b = _maybeBox;
+    return PreMiDConfig(
+      enabled: premidEnabled,
+      animeCrunchyrollSpoof:
+          b?.get('premidAnimeCrunchyroll', defaultValue: true) as bool? ?? true,
+      movieNetflixSpoof:
+          b?.get('premidMovieNetflix', defaultValue: true) as bool? ?? true,
+      readingSpoof:
+          b?.get('premidReadingSpoof', defaultValue: true) as bool? ?? true,
+      readingEmoji:
+          b?.get('premidReadingEmoji', defaultValue: '📖') as String? ?? '📖',
+      privacyMode:
+          b?.get('premidPrivacyMode', defaultValue: false) as bool? ?? false,
+      titleAsPresence:
+          b?.get('premidTitleAsPresence', defaultValue: true) as bool? ?? true,
+      showBrowsingActivity: browsingShowsTitle,
+      showCover: b?.get('premidShowCover', defaultValue: true) as bool? ?? true,
+      showTimestamps:
+          b?.get('premidShowTimestamps', defaultValue: true) as bool? ?? true,
+      showSmallImages:
+          b?.get('premidShowSmallImages', defaultValue: true) as bool? ?? true,
+      showWhenPaused: showWhenPaused,
+      netflixShowMovies:
+          b?.get('premidNetflixShowMovies', defaultValue: true) as bool? ??
+          true,
+      netflixShowSeries:
+          b?.get('premidNetflixShowSeries', defaultValue: true) as bool? ??
+          true,
+      netflixLogoType:
+          (b?.get('premidNetflixLogoType', defaultValue: 1) as num?)?.toInt() ??
+          1,
+      statusDisplayType:
+          (b?.get('premidStatusDisplayType', defaultValue: 0) as num?)
+              ?.toInt() ??
+          0,
+      showButton: showPresenceButton,
+      buttonLabel: presenceButtonLabel,
+      useUserTokenForRpc:
+          b?.get('premidUseUserToken', defaultValue: true) as bool? ?? true,
+    );
+  }
+
   Future<void> setPresencePref(String key, Object value) async {
     if (key == 'presenceStatus' && !presenceStatuses.contains(value)) {
       throw ArgumentError.value(value, key, 'Unknown Discord status');
     }
     await _box.put(key, value);
-    if (key == 'presenceStatus' && _canRun) _queuePresenceSend();
+    if (key == 'presenceStatus') {
+      unawaited(platformSpoofer.syncOnlineStatus(value as String));
+      if (_canRun) _queuePresenceSend();
+    }
+  }
+
+  Future<void> setPreMiDPref(String key, Object value) async {
+    final wasUserTokenRpc = _gatewayUsingUserToken;
+    await _box.put(key, value);
+    if (key == 'premidEnabled' || key == 'premidUseUserToken') {
+      final wantUserTokenRpc = _hasUserTokenRpc;
+      if (_canRun &&
+          (_gateway == null || wasUserTokenRpc != wantUserTokenRpc)) {
+        await _disconnect();
+        await _connect();
+      } else if (!_canRun && _gateway != null) {
+        await _disconnect();
+      }
+    }
+  }
+
+  Future<void> refreshTransport() async {
+    if (!_canRun) {
+      await _disconnect();
+      return;
+    }
+    if (_gateway == null || _gatewayUsingUserToken != _hasUserTokenRpc) {
+      await _disconnect();
+      await _connect();
+    }
   }
 
   Future<void> setWatching({
@@ -459,6 +554,8 @@ class DiscordRpc {
     // https open link for the "Open in Zangetsu" button (ShareLink.watchUrl).
     // Null omits the button — same payload as before.
     String? openUrl,
+    ProviderType? mediaType,
+    bool isSeries = false,
   }) async {
     if (!_allowed) {
       return;
@@ -467,6 +564,29 @@ class DiscordRpc {
       clear();
       return;
     }
+
+    final kind = PreMiDMediaKind.fromProvider(mediaType, isSeries: isSeries);
+    final cfg = premidConfig;
+    if (cfg.shouldSpoof(kind)) {
+      final spec = buildPreMiDWatchingSpec(
+        cfg,
+        kind: kind,
+        title: title,
+        episodeLabel: episodeLabel,
+        posterUrl: posterUrl,
+        position: position,
+        duration: duration,
+        playing: playing,
+        openUrl: openUrl,
+      );
+      if (spec == null) {
+        clear();
+        return;
+      }
+      await _applyPreMiDSpec(spec, logTag: 'setWatching');
+      return;
+    }
+
     _cancelScheduledClear();
     final revision = ++_presenceRevision;
     final ts = discordPlaybackTimestamps(
@@ -527,11 +647,99 @@ class DiscordRpc {
     }
   }
 
-  Future<void> setBrowsing({String? title, String? posterUrl}) async {
+  Future<void> setReading({
+    required String title,
+    required ProviderType mediaType,
+    String? chapterLabel,
+    int? page,
+    int? totalPages,
+    String? posterUrl,
+    String? openUrl,
+  }) async {
+    if (!_allowed) return;
+    final sessionKey = '${mediaType.name}:$title';
+    if (_readingSessionKey != sessionKey) {
+      _readingSessionKey = sessionKey;
+      _readingSessionStartMs = DateTime.now().millisecondsSinceEpoch;
+    }
+
+    final kind = PreMiDMediaKind.fromProvider(mediaType);
+    final cfg = premidConfig;
+    if (cfg.shouldSpoof(kind)) {
+      final spec = buildPreMiDReadingSpec(
+        cfg,
+        mediaType: mediaType,
+        title: title,
+        chapterLabel: chapterLabel,
+        page: page,
+        totalPages: totalPages,
+        posterUrl: posterUrl,
+        openUrl: openUrl,
+        sessionStartMs: _readingSessionStartMs,
+      );
+      await _applyPreMiDSpec(spec, logTag: 'setReading');
+      return;
+    }
+
+    _cancelScheduledClear();
+    final revision = ++_presenceRevision;
+    final large = await _resolveLarge(posterUrl);
+    final logo = await _appLogoKey();
+    if (revision != _presenceRevision || !_allowed) return;
+    final pageSuffix = (page != null && page > 0)
+        ? (totalPages != null && totalPages > 0
+              ? ' · Page $page/$totalPages'
+              : ' · Page $page')
+        : '';
+    final details = (chapterLabel != null && chapterLabel.isNotEmpty)
+        ? '📖 $chapterLabel$pageSuffix'
+        : '📖 Reading';
+    _current = DiscordActivity(
+      name: title,
+      type: 0,
+      details: details,
+      state: mediaType == ProviderType.novel
+          ? 'Reading Novel on ${DiscordConfig.appName}'
+          : 'Reading Manga on ${DiscordConfig.appName}',
+      largeImage: large,
+      largeText: title,
+      smallImage: smallImageSrc == 'logo' && large != null ? logo : null,
+      smallText: 'Reading on ${DiscordConfig.appName}',
+      startMs: _readingSessionStartMs,
+    );
+    if (_canRun) {
+      _queuePresenceSend();
+    }
+  }
+
+  Future<void> setBrowsing({
+    String? title,
+    String? posterUrl,
+    ProviderType? mediaType,
+    bool isSeries = false,
+  }) async {
     if (!_allowed) {
       debugPrint('[discord] setBrowsing skipped ($_skipReason)');
       return;
     }
+    final kind = PreMiDMediaKind.fromProvider(mediaType, isSeries: isSeries);
+    final cfg = premidConfig;
+    if (cfg.shouldSpoof(kind)) {
+      final spec = buildPreMiDBrowsingSpec(
+        cfg,
+        kind: kind,
+        title: title,
+        posterUrl: posterUrl,
+        browsingShowsTitle: browsingShowsTitle,
+      );
+      if (spec == null) {
+        clear();
+        return;
+      }
+      await _applyPreMiDSpec(spec, logTag: 'setBrowsing');
+      return;
+    }
+
     _cancelScheduledClear();
     final revision = ++_presenceRevision;
     final large = await _resolveLarge(posterUrl);
@@ -555,6 +763,41 @@ class DiscordRpc {
       _queuePresenceSend();
     } else {
       debugPrint('[discord] setBrowsing held, not sent ($_skipReason)');
+    }
+  }
+
+  Future<void> _applyPreMiDSpec(
+    PreMiDActivitySpec spec, {
+    required String logTag,
+  }) async {
+    _cancelScheduledClear();
+    final revision = ++_presenceRevision;
+    final resolvedLarge = spec.largeImageUrl != null
+        ? (await _externalAsset(
+                spec.largeImageUrl!,
+                applicationId: spec.applicationId,
+              ) ??
+              spec.largeImageUrl)
+        : null;
+    final resolvedSmall = spec.smallImageUrl != null
+        ? (await _externalAsset(
+                spec.smallImageUrl!,
+                applicationId: spec.applicationId,
+              ) ??
+              spec.smallImageUrl)
+        : null;
+    if (revision != _presenceRevision || !_allowed) return;
+    _current = spec.toActivity(
+      resolvedLarge: resolvedLarge,
+      resolvedSmall: resolvedSmall,
+    );
+    debugPrint(
+      '[discord] PreMiD $logTag service=${spec.serviceName} '
+      'appId=${spec.applicationId} name="${_current!.name}" '
+      'details=${_current!.details}',
+    );
+    if (_canRun) {
+      _queuePresenceSend();
     }
   }
 
@@ -594,6 +837,8 @@ class DiscordRpc {
     _clearTimer = null;
     _presenceSendTimer?.cancel();
     _presenceSendTimer = null;
+    _readingSessionKey = null;
+    _readingSessionStartMs = null;
     debugPrint('[discord] clear presence gateway=${_gateway != null}');
     _current = null;
     _gateway?.setPresence(null, status: presenceStatus);
@@ -601,7 +846,8 @@ class DiscordRpc {
 
   // ── Internals ───────────────────────────────────────────────────────────
   Future<void> _connect() async {
-    if (_gateway != null) {
+    final wantUserToken = _hasUserTokenRpc;
+    if (_gateway != null && _gatewayUsingUserToken == wantUserToken) {
       debugPrint(
         '[discord] already connected — re-push current=${_current?.name}',
       );
@@ -609,12 +855,32 @@ class DiscordRpc {
       _gateway!.setPresence(_current, status: presenceStatus);
       return;
     }
+    if (_gateway != null) {
+      await _disconnect();
+    }
+
+    if (wantUserToken) {
+      final userToken = platformSpoofer.userToken;
+      if (userToken != null && userToken.isNotEmpty) {
+        debugPrint('[discord] connecting gateway via user token (PreMiD mode)');
+        _gatewayUsingUserToken = true;
+        _gateway = DiscordGateway(
+          userToken,
+          capabilities: 4093,
+          properties: SpoofPlatform.desktop.properties,
+        )..connect();
+        _gateway!.setPresence(_current, status: presenceStatus);
+        return;
+      }
+    }
+
     final token = await getValidAccessToken();
     if (token == null || token.isEmpty) {
       debugPrint('[discord] connect skipped (no valid token)');
       return;
     }
     debugPrint('[discord] connecting gateway');
+    _gatewayUsingUserToken = false;
     _gateway =
         (supportsNativeDiscordPresence
               ? DiscordSdkGateway(token, onAuthFailure: _onAuthFailure)
@@ -640,6 +906,7 @@ class DiscordRpc {
     _presenceRevision++;
     final g = _gateway;
     _gateway = null;
+    _gatewayUsingUserToken = false;
     if (g == null) return;
     _cancelScheduledClear();
     _presenceSendTimer?.cancel();
@@ -666,32 +933,44 @@ class DiscordRpc {
   }
 
   /// Convert a poster URL into a Discord-displayable `mp:external/...` key via
-  /// the external-assets API (so the real cover shows). Cached per URL.
-  Future<String?> _externalAsset(String url) async {
+  /// the external-assets API (so the real cover shows). Cached per appId+URL.
+  Future<String?> _externalAsset(String url, {String? applicationId}) async {
+    final targetAppId = applicationId ?? DiscordConfig.applicationId;
+    final useUserToken = _gatewayUsingUserToken && platformSpoofer.hasUserToken;
     // The native SDK resolves artwork URLs itself.
-    if (supportsNativeDiscordPresence) return url;
-    final cached = _assetCache[url];
+    if (!useUserToken && supportsNativeDiscordPresence) return url;
+    final cacheKey = '$targetAppId|$url';
+    final cached = _assetCache[cacheKey];
     if (cached != null) return cached;
-    final token = await getValidAccessToken();
-    if (token == null || token.isEmpty || !DiscordConfig.configured) {
+
+    String? authHeader;
+    if (useUserToken) {
+      authHeader = platformSpoofer.userToken;
+    } else {
+      final token = await getValidAccessToken();
+      if (token != null && token.isNotEmpty) {
+        authHeader = 'Bearer $token';
+      }
+    }
+    if (authHeader == null || authHeader.isEmpty || !DiscordConfig.configured) {
       return null;
     }
     try {
       final r = await _dio.post<dynamic>(
-        '${DiscordConfig.api}/applications/${DiscordConfig.applicationId}/external-assets',
+        '${DiscordConfig.api}/applications/$targetAppId/external-assets',
         data: {
           'urls': [url],
         },
-        options: Options(headers: {'Authorization': 'Bearer $token'}),
+        options: Options(headers: {'Authorization': authHeader}),
       );
       final list = r.data as List<dynamic>;
       final path = (list.first as Map)['external_asset_path'] as String;
       final key = 'mp:$path';
-      _assetCache[url] = key;
+      _assetCache[cacheKey] = key;
       return key;
     } catch (e) {
-      debugPrint('[discord] external asset failed: $e');
-      return null; // fall back to the app logo
+      debugPrint('[discord] external asset failed ($targetAppId): $e');
+      return null; // fall back to raw URL or app logo
     }
   }
 }

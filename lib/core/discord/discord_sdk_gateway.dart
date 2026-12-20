@@ -28,6 +28,7 @@ class DiscordSdkGateway extends DiscordGateway {
   bool _hasPending = false;
   DiscordActivity? _activity;
   String _status = 'online';
+  DiscordGateway? _fallback;
 
   @override
   void connect() {
@@ -46,11 +47,30 @@ class DiscordSdkGateway extends DiscordGateway {
 
   Future<void> _start() async {
     _started = false;
-    final started = await _invoke('start', {
-      'applicationId': DiscordConfig.applicationId,
-      'token': _token,
-    });
-    if (_closed || !started || !identical(_owner, this)) return;
+    var unavailable = false;
+    try {
+      await _channel.invokeMethod<void>('start', {
+        'applicationId': DiscordConfig.applicationId,
+        'token': _token,
+      });
+    } on PlatformException catch (e) {
+      debugPrint('[discord] SDK start failed: ${e.code}');
+      unavailable = e.code == 'DISCORD_SDK_UNAVAILABLE';
+      if (!unavailable) return;
+    } on MissingPluginException {
+      debugPrint('[discord] SDK unavailable on this build');
+      unavailable = true;
+    }
+    if (_closed || !identical(_owner, this)) return;
+    if (unavailable) {
+      // Proprietary SDK is absent (e.g. ZANGETSU_NO_DISCORD=1 CI builds):
+      // fall back to the pure-Dart OAuth2 WebSocket Gateway.
+      final bearer = _token.startsWith('Bearer ') ? _token : 'Bearer $_token';
+      _fallback ??= DiscordGateway(bearer, onAuthFailure: onAuthFailure);
+      _fallback!.connect();
+      if (_hasPending) _fallback!.setPresence(_activity, status: _status);
+      return;
+    }
     _started = true;
     if (_hasPending) _send();
   }
@@ -71,6 +91,12 @@ class DiscordSdkGateway extends DiscordGateway {
   void updateToken(String token) {
     if (_closed) return;
     _token = token.startsWith('Bearer ') ? token.substring(7) : token;
+    if (_fallback != null) {
+      _fallback!.updateToken(
+        token.startsWith('Bearer ') ? token : 'Bearer $token',
+      );
+      return;
+    }
     unawaited(_start());
   }
 
@@ -80,6 +106,10 @@ class DiscordSdkGateway extends DiscordGateway {
     _activity = activity;
     _status = status;
     _hasPending = true;
+    if (_fallback != null) {
+      _fallback!.setPresence(activity, status: status);
+      return;
+    }
     if (_started) _send();
   }
 
@@ -96,6 +126,16 @@ class DiscordSdkGateway extends DiscordGateway {
   @override
   Future<void> clearThenClose() async {
     if (_closed) return;
+    if (_fallback != null) {
+      _closed = true;
+      await _fallback!.clearThenClose();
+      _fallback = null;
+      if (identical(_owner, this)) {
+        _owner = null;
+        _channel.setMethodCallHandler(null);
+      }
+      return;
+    }
     setPresence(null, status: _status);
     await Future<void>.delayed(const Duration(milliseconds: 400));
     await close();
@@ -107,6 +147,10 @@ class DiscordSdkGateway extends DiscordGateway {
     _closed = true;
     _started = false;
     _activity = null;
+    if (_fallback != null) {
+      await _fallback!.close();
+      _fallback = null;
+    }
     // A delayed close from an old toggle must not shut down its replacement.
     if (!identical(_owner, this)) return;
     _owner = null;

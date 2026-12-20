@@ -627,8 +627,43 @@ class _CsScreenRepoSection extends StatefulWidget {
 class _CsScreenRepoSectionState extends State<_CsScreenRepoSection> {
   bool _expanded = true;
   bool _fetching = false;
+  bool _installingAll = false;
+  int _installDone = 0;
 
   CsRepoGroup get group => widget.group;
+
+  Future<void> _installAll(List<CsPluginMeta> pending) async {
+    if (_installingAll || pending.isEmpty || group.url.isEmpty) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final manager = sl<CloudStreamManager>();
+    setState(() {
+      _installingAll = true;
+      _installDone = 0;
+    });
+    var installed = 0;
+    try {
+      for (final plugin in pending) {
+        try {
+          await manager.installPlugin(plugin, repoUrl: group.url);
+          installed++;
+        } catch (_) {}
+        if (mounted) setState(() => _installDone++);
+      }
+    } finally {
+      if (mounted) setState(() => _installingAll = false);
+    }
+    messenger
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            installed == pending.length
+                ? 'Installed $installed source${installed == 1 ? '' : 's'}'
+                : 'Installed $installed of ${pending.length} sources',
+          ),
+        ),
+      );
+  }
 
   @override
   void initState() {
@@ -682,6 +717,16 @@ class _CsScreenRepoSectionState extends State<_CsScreenRepoSection> {
                 ),
               )
               .length;
+    final uninstalled = isOther
+        ? const <CsPluginMeta>[]
+        : [
+            for (final p in catalog)
+              if (!manager.isPluginInstalled(
+                p.internalName,
+                repoUrl: group.url,
+              ))
+                p,
+          ];
     final title = group.name.isNotEmpty ? group.name : context.l10n.cloudStream;
     final owner = group.owner.isNotEmpty
         ? group.owner
@@ -748,6 +793,14 @@ class _CsScreenRepoSectionState extends State<_CsScreenRepoSection> {
                     ),
                   ),
                 ),
+                // "Install all (N)" pill when this repo has uninstalled plugins.
+                if (uninstalled.isNotEmpty)
+                  RepoInstallAllButton(
+                    count: uninstalled.length,
+                    busy: _installingAll,
+                    progressDone: _installingAll ? _installDone : null,
+                    onPressed: () => _installAll(uninstalled),
+                  ),
                 // "N updates" pill when this repo has installed plugins with a
                 // newer version available (tap → apply all).
                 if (updates.isNotEmpty)
@@ -785,11 +838,23 @@ class _CsScreenRepoSectionState extends State<_CsScreenRepoSection> {
                     ),
                     color: AppColors.surface2,
                     onSelected: (v) {
+                      if (v == 'install_all') _installAll(uninstalled);
                       if (v == 'check') _checkCsUpdates(context, group);
                       if (v == 'update') _applyCsRepoUpdates(context, group);
                       if (v == 'remove') _confirmDeleteCsRepo(context, group);
                     },
                     itemBuilder: (_) => [
+                      if (uninstalled.isNotEmpty)
+                        PopupMenuItem(
+                          value: 'install_all',
+                          enabled: !_installingAll,
+                          child: Text(
+                            'Install all (${uninstalled.length})',
+                            style: AppText.body.copyWith(
+                              color: AppColors.accent,
+                            ),
+                          ),
+                        ),
                       PopupMenuItem(
                         value: 'check',
                         child: Text(

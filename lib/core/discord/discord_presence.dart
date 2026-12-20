@@ -54,11 +54,12 @@ Map<String, dynamic> discordPresenceUpdate(
   String appId, {
   String status = 'online',
 }) {
+  final effectiveAppId = activity?.applicationId ?? appId;
   return {
     'since': null,
     'activities': activity == null
         ? <dynamic>[]
-        : [activity.toJson(appId)],
+        : [activity.toJson(effectiveAppId)],
     'status': status,
     'afk': false,
   };
@@ -79,6 +80,8 @@ class DiscordActivity {
     this.startMs,
     this.endMs,
     this.buttons = const [],
+    this.applicationId,
+    this.statusDisplayType,
   });
 
   final String name;
@@ -96,7 +99,15 @@ class DiscordActivity {
   final int? endMs;
   final List<({String label, String url})> buttons;
 
+  /// Optional override for the Discord Application ID (used by PreMiD spoofing
+  /// when authenticating via User Token Gateway, e.g. Crunchyroll / Netflix).
+  final String? applicationId;
+
+  /// Optional Discord status_display_type (0 Name, 1 State, 2 Details).
+  final int? statusDisplayType;
+
   Map<String, dynamic> toJson(String appId) {
+    final effectiveAppId = applicationId ?? appId;
     final assets = <String, dynamic>{
       if (largeImage != null) 'large_image': largeImage,
       if (largeText != null) 'large_text': largeText,
@@ -110,7 +121,8 @@ class DiscordActivity {
     return {
       'name': name,
       'type': type,
-      'application_id': appId,
+      'application_id': effectiveAppId,
+      if (statusDisplayType != null) 'status_display_type': statusDisplayType,
       if (details != null) 'details': details,
       if (state != null) 'state': state,
       if (assets.isNotEmpty) 'assets': assets,

@@ -9,6 +9,8 @@ import '../../core/theme/app_text.dart';
 import '../../l10n/l10n.dart';
 import '../../core/ui/app_dialog.dart';
 import '../../core/ui/settings_widgets.dart';
+import 'discord_platform_spoofer_screen.dart';
+import 'premid_settings_screen.dart';
 
 /// Connect Discord (OAuth in the external browser — no token scraping) and
 /// toggle Rich Presence. Presence shows what you're watching/browsing on your
@@ -177,6 +179,43 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
                   ],
                 ),
               ],
+              const SizedBox(height: 12),
+              SettingsCard(
+                children: [
+                  SettingsTile(
+                    icon: Icons.extension_rounded,
+                    title: 'PreMiD',
+                    subtitle: _rpc.premidEnabled
+                        ? 'Active · Crunchyroll, Netflix & ${_rpc.premidConfig.effectiveReadingEmoji} Reading'
+                        : 'Crunchyroll (Anime), Netflix (Movie/TV), 📖 Reading',
+                    subtitleMaxLines: 2,
+                    onTap: () async {
+                      await Navigator.of(context).push<void>(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const PreMiDSettingsScreen(),
+                        ),
+                      );
+                      if (mounted) setState(() {});
+                    },
+                  ),
+                  SettingsTile(
+                    icon: Icons.devices_rounded,
+                    title: 'Device Spoofer',
+                    subtitle: _rpc.platformSpoofer.enabled
+                        ? 'Active · ${_rpc.platformSpoofer.readyCount}/${_rpc.platformSpoofer.selectedPlatforms.length} platforms'
+                        : 'Spoof individual or all Discord platforms',
+                    subtitleMaxLines: 2,
+                    onTap: () async {
+                      await Navigator.of(context).push<void>(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const DiscordPlatformSpooferScreen(),
+                        ),
+                      );
+                      if (mounted) setState(() {});
+                    },
+                  ),
+                ],
+              ),
               SettingsSectionLabel(context.l10n.presencePreview, muted: true),
               _preview(),
               Padding(
@@ -436,7 +475,9 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
                             _rpc.stateSrc,
                             title: title,
                             episode: episode,
-                            appText: 'on ${DiscordConfig.appName}',
+                            appText: _rpc.premidEnabled
+                                ? 'on Crunchyroll'
+                                : 'on ${DiscordConfig.appName}',
                           ),
                           style: AppText.body.copyWith(fontSize: 13),
                         ),

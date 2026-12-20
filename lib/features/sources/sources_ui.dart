@@ -50,6 +50,70 @@ FloatingActionButton sourcesFab({
   label: Text(label, style: AppText.button.copyWith(color: AppColors.accent)),
 );
 
+/// One-click pill shown in a provider repository section header whenever one
+/// or more sources in that repository are not yet installed.
+class RepoInstallAllButton extends StatelessWidget {
+  const RepoInstallAllButton({
+    super.key,
+    required this.count,
+    required this.onPressed,
+    this.busy = false,
+    this.progressDone,
+  });
+
+  final int count;
+  final VoidCallback? onPressed;
+  final bool busy;
+  final int? progressDone;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = busy ? 'Installing ($count left)…' : 'Install all ($count)';
+    return Padding(
+      padding: const EdgeInsetsDirectional.only(end: 4),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: busy ? null : onPressed,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          decoration: BoxDecoration(
+            color: AppColors.accent.withValues(alpha: 0.16),
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (busy)
+                SizedBox(
+                  width: 12,
+                  height: 12,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 1.8,
+                    color: AppColors.accent,
+                  ),
+                )
+              else
+                Icon(
+                  Icons.download_rounded,
+                  size: 14,
+                  color: AppColors.accent,
+                ),
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: AppText.caption.copyWith(
+                  color: AppColors.accent,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// One extension that has a newer version available.
 class SourceUpdateItem {
   const SourceUpdateItem({

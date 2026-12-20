@@ -636,6 +636,42 @@ class _LnReaderRepoSection extends StatefulWidget {
 
 class _LnReaderRepoSectionState extends State<_LnReaderRepoSection> {
   bool _expanded = true;
+  bool _installingAll = false;
+  int _installDone = 0;
+
+  Future<void> _installAll(List<LnReaderPluginMeta> pending) async {
+    if (_installingAll || pending.isEmpty) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final manager = sl<LnReaderManager>();
+    setState(() {
+      _installingAll = true;
+      _installDone = 0;
+    });
+    var done = 0;
+    try {
+      for (final meta in pending) {
+        try {
+          await manager.install(meta);
+          done++;
+        } catch (_) {}
+        if (mounted) setState(() => _installDone++);
+      }
+      widget.onChanged();
+    } finally {
+      if (mounted) setState(() => _installingAll = false);
+    }
+    messenger
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            done == pending.length
+                ? 'Installed $done source${done == 1 ? '' : 's'}'
+                : 'Installed $done of ${pending.length} sources',
+          ),
+        ),
+      );
+  }
 
   String get _displayName {
     final uri = Uri.tryParse(widget.url);
@@ -662,6 +698,12 @@ class _LnReaderRepoSectionState extends State<_LnReaderRepoSection> {
     if (searching && error == null && filtered.isEmpty) {
       return const SizedBox.shrink();
     }
+    final uninstalled = error == null
+        ? [
+            for (final m in filtered)
+              if (!widget.installedIds.contains(m.id)) m,
+          ]
+        : const <LnReaderPluginMeta>[];
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
       clipBehavior: Clip.antiAlias,
@@ -721,6 +763,13 @@ class _LnReaderRepoSectionState extends State<_LnReaderRepoSection> {
                     ),
                   ),
                 ),
+                if (uninstalled.isNotEmpty)
+                  RepoInstallAllButton(
+                    count: uninstalled.length,
+                    busy: _installingAll,
+                    progressDone: _installingAll ? _installDone : null,
+                    onPressed: () => _installAll(uninstalled),
+                  ),
                 PopupMenuButton<String>(
                   icon: const Icon(
                     Icons.more_vert,
@@ -728,10 +777,20 @@ class _LnReaderRepoSectionState extends State<_LnReaderRepoSection> {
                   ),
                   color: AppColors.surface2,
                   onSelected: (v) {
+                    if (v == 'install_all') _installAll(uninstalled);
                     if (v == 'refresh') widget.onRefresh();
                     if (v == 'remove') widget.onRemove();
                   },
                   itemBuilder: (_) => [
+                    if (uninstalled.isNotEmpty)
+                      PopupMenuItem(
+                        value: 'install_all',
+                        enabled: !_installingAll,
+                        child: Text(
+                          'Install all (${uninstalled.length})',
+                          style: AppText.body.copyWith(color: AppColors.accent),
+                        ),
+                      ),
                     PopupMenuItem(
                       value: 'refresh',
                       child: Text(

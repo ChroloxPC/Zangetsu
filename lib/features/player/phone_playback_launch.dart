@@ -2040,6 +2040,9 @@ class PhoneNativePlayer {
         title.isEmpty) {
       return;
     }
+    final mediaType = (_scrobbleTitle != null || _malId != null)
+        ? ProviderType.anime
+        : ProviderType.movie;
     unawaited(
       sl<DiscordRpc>().setWatching(
         title: title,
@@ -2056,13 +2059,13 @@ class PhoneNativePlayer {
         ),
         duration: Duration(milliseconds: duration),
         playing: args['playing'] == true,
+        mediaType: mediaType,
+        isSeries: _tmdbIsTv || _episodes.length > 1,
         openUrl: ShareLink.watchUrl(
           sourceId: _sourceId,
           url: _showUrl,
           title: title,
-          type: (_scrobbleTitle != null || _malId != null)
-              ? ProviderType.anime
-              : ProviderType.movie,
+          type: mediaType,
           cover: _cover,
         ),
       ),

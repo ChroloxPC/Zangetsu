@@ -146,6 +146,8 @@ class _DetailScreenTvState extends State<DetailScreenTv> {
       sl<DiscordRpc>().setBrowsing(
         title: widget.item.title,
         posterUrl: widget.item.cover,
+        mediaType: widget.item.type,
+        isSeries: widget.item.tmdbIsTv,
       );
     }
   }

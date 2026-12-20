@@ -543,7 +543,48 @@ class _AniScreenTvRepoSectionState extends State<_AniScreenTvRepoSection> {
   bool _fetching = true;
   String? _fetchError;
   bool _expanded = true;
+  bool _installingAll = false;
+  int _installDone = 0;
   final Set<String> _installedPkgs = {};
+
+  Future<void> _installAll(List<AniyomiRepoEntry> pending) async {
+    if (_installingAll || pending.isEmpty) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final mgr = sl.isRegistered<AniyomiManager>() ? sl<AniyomiManager>() : null;
+    setState(() {
+      _installingAll = true;
+      _installDone = 0;
+    });
+    var done = 0;
+    try {
+      for (final entry in pending) {
+        try {
+          final providers = await AniyomiExtensionService().installFromRepo(
+            entry,
+            manager: mgr,
+          );
+          if (providers.isNotEmpty) {
+            _installedPkgs.add(entry.pkg);
+            done++;
+          }
+        } catch (_) {}
+        if (mounted) setState(() => _installDone++);
+      }
+    } finally {
+      if (mounted) setState(() => _installingAll = false);
+    }
+    messenger
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            done == pending.length
+                ? 'Installed $done extension${done == 1 ? '' : 's'}'
+                : 'Installed $done of ${pending.length} extensions',
+          ),
+        ),
+      );
+  }
 
   final AnimeLangPrefs? _langPrefs = sl.isRegistered<AnimeLangPrefs>()
       ? sl<AnimeLangPrefs>()
@@ -639,6 +680,12 @@ class _AniScreenTvRepoSectionState extends State<_AniScreenTvRepoSection> {
     if (searching && !_fetching && _fetchError == null && entries.isEmpty) {
       return const SizedBox.shrink();
     }
+    final uninstalled = (!_fetching && _fetchError == null)
+        ? [
+            for (final e in entries)
+              if (!_isInstalled(e.pkg)) e,
+          ]
+        : const <AniyomiRepoEntry>[];
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Column(
@@ -693,7 +740,39 @@ class _AniScreenTvRepoSectionState extends State<_AniScreenTvRepoSection> {
                       style: AppText.caption,
                     ),
                   ),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: 8),
+                  if (uninstalled.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsetsDirectional.only(end: 6),
+                      child: TvListFocusable(
+                        onTap: _installingAll
+                            ? null
+                            : () => _installAll(uninstalled),
+                        semanticLabel:
+                            '$_repoDisplayName, install all (${uninstalled.length})',
+                        child: ExcludeSemantics(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.accent.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: Text(
+                              _installingAll
+                                  ? 'Installing $_installDone/${uninstalled.length}…'
+                                  : 'Install all (${uninstalled.length})',
+                              style: AppText.caption.copyWith(
+                                color: AppColors.accent,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   TvListFocusable(
                     onTap: widget.onRemove,
                     semanticLabel: '$_repoDisplayName, remove repo',

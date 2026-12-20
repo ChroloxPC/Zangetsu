@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_widget_from_html/flutter_widget_from_html.dart';
 
 import '../../core/di/injector.dart';
+import '../../core/discord/discord_rpc.dart';
 import '../../core/models/episode.dart';
 import '../../core/reading/chapter_nav.dart';
 import '../../core/models/page_content.dart';
@@ -11,6 +14,7 @@ import '../../core/reading/read_store.dart';
 import '../../core/reading/reader_prefs.dart';
 import '../../core/reading/tap_zones.dart';
 import '../../core/repository/source_repository.dart';
+import '../../core/share/share_link.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../core/tracker/tracker.dart';
@@ -113,6 +117,43 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
   // "finished" save (throttled scroll ticks + the flush on chapter
   // change/dispose can all observe the same finished chapter).
   final Set<String> _scrobbled = {};
+  Timer? _discordDebounce;
+
+  void _pushDiscordReading({bool immediate = false}) {
+    if (widget.peek || !sl.isRegistered<DiscordRpc>()) return;
+    _discordDebounce?.cancel();
+    void send() {
+      if (!mounted || !sl.isRegistered<DiscordRpc>()) return;
+      final rawTitle = _chapter.title.trim();
+      final chapterLabel = rawTitle.isNotEmpty
+          ? rawTitle
+          : 'Chapter ${chapterNumberLabel(_chapters, _index)}';
+      final paginated = sl<ReaderPrefs>().novelPaginated && _pages.isNotEmpty;
+      unawaited(
+        sl<DiscordRpc>().setReading(
+          title: widget.showTitle,
+          mediaType: ProviderType.novel,
+          chapterLabel: chapterLabel,
+          page: paginated ? _pageIndex + 1 : null,
+          totalPages: paginated ? _pages.length : null,
+          posterUrl: widget.cover,
+          openUrl: ShareLink.watchUrl(
+            sourceId: widget.sourceId,
+            url: widget.showUrl,
+            title: widget.showTitle,
+            type: ProviderType.novel,
+            cover: widget.cover,
+          ),
+        ),
+      );
+    }
+
+    if (immediate) {
+      send();
+    } else {
+      _discordDebounce = Timer(const Duration(milliseconds: 1200), send);
+    }
+  }
 
   @override
   void initState() {
@@ -134,6 +175,10 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
 
   @override
   void dispose() {
+    _discordDebounce?.cancel();
+    if (!widget.peek && sl.isRegistered<DiscordRpc>()) {
+      sl<DiscordRpc>().clear(delay: DiscordRpc.playerExitClearDelay);
+    }
     _flushProgress(); // reader close: don't lose the last-read position
     _autoScroll.dispose();
     restoreReaderComfort();
@@ -193,6 +238,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
         _loading = false;
       });
       _restoreScrollPosition();
+      _pushDiscordReading(immediate: true);
     } catch (_) {
       if (!mounted) return;
       setState(() {
@@ -741,6 +787,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     if (index == _pageIndex) return; // e.g. the restore jump landing on target
     setState(() => _pageIndex = index); // refresh the page x / y indicator
     _saveProgress(flush: false); // same save/scrobble path as scroll mode
+    _pushDiscordReading();
   }
 
   /// Run whatever the reader's tap zones say for a tap at [global].

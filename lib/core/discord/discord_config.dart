@@ -31,4 +31,31 @@ class DiscordConfig {
   /// True once a real Application ID has been set.
   static bool get configured =>
       applicationId.length >= 17 && applicationId != '0';
+
+  // ── PreMiD spoofed application IDs & official CDN assets ─────────────────
+  // Sourced from PreMiD/Activities (Crunchyroll, Netflix) and PreMiD SDK.
+  static const String crunchyrollAppId = '608065709741965327';
+  static const String crunchyrollLogoUrl =
+      'https://cdn.rcd.gg/PreMiD/websites/C/Crunchyroll/assets/logo.png';
+  static const String crunchyrollOpenBookUrl =
+      'https://cdn.rcd.gg/PreMiD/websites/C/Crunchyroll/assets/0.png';
+
+  static const String netflixAppId = '926541425682829352';
+  static const String netflixAnimatedLogoUrl =
+      'https://cdn.rcd.gg/PreMiD/websites/N/Netflix/assets/0.gif';
+  static const String netflixStillLogoUrl =
+      'https://cdn.rcd.gg/PreMiD/websites/N/Netflix/assets/1.png';
+  static const String netflixNoBackLogoUrl =
+      'https://cdn.rcd.gg/PreMiD/websites/N/Netflix/assets/2.png';
+
+  static const String premidPlayIconUrl =
+      'https://cdn.rcd.gg/PreMiD/resources/play.png';
+  static const String premidPauseIconUrl =
+      'https://cdn.rcd.gg/PreMiD/resources/pause.png';
+  static const String premidReadingIconUrl =
+      'https://cdn.rcd.gg/PreMiD/resources/reading.png';
+  static const String premidViewingIconUrl =
+      'https://cdn.rcd.gg/PreMiD/resources/viewing.png';
+  static const String premidSearchIconUrl =
+      'https://cdn.rcd.gg/PreMiD/resources/search.png';
 }

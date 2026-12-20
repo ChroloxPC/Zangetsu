@@ -20,6 +20,7 @@ import 'package:gal/gal.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../core/di/injector.dart';
+import '../../core/discord/discord_rpc.dart';
 import '../../core/error/exceptions.dart';
 import '../../core/mangayomi/mangayomi_cloudflare.dart';
 import '../../core/models/episode.dart';
@@ -28,6 +29,7 @@ import '../../core/reading/manga_translation/manga_page_translation_models.dart'
 import '../../core/reading/manga_translation/manga_page_translation_overlay.dart';
 import '../../core/reading/manga_translation/manga_page_translation_service.dart';
 import '../../core/reading/manga_translation/manga_translation_languages.dart';
+import '../../core/share/share_link.dart';
 import '../../core/ui/native_page_provider.dart';
 import '../../core/download/cbz_image.dart';
 import '../../core/models/page_content.dart';
@@ -283,11 +285,56 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
   /// those two listeners skip that work while a drag is live; `_commitSeek`
   /// (`onChangeEnd`) does it exactly once, when the drag settles.
   bool _seeking = false;
+  Timer? _discordDebounce;
+
+  void _onDiscordPageChanged() => _pushDiscordReading();
+
+  void _pushDiscordReading({bool immediate = false}) {
+    if (widget.peek || !sl.isRegistered<DiscordRpc>()) return;
+    _discordDebounce?.cancel();
+    void send() {
+      if (!mounted || !sl.isRegistered<DiscordRpc>()) return;
+      final pages = _pages;
+      final rawTitle = _chapter.title.trim();
+      final chapterLabel = rawTitle.isNotEmpty
+          ? rawTitle
+          : 'Chapter ${chapterNumberLabel(_chapters, _index)}';
+      final slot = _slotAt(_pageIndex);
+      final page = slot != null
+          ? slot.pageIdx + 1
+          : (pages != null && pages.isNotEmpty ? _pageIndex + 1 : null);
+      final total = slot?.chapterCount ?? pages?.length;
+      unawaited(
+        sl<DiscordRpc>().setReading(
+          title: widget.showTitle,
+          mediaType: ProviderType.manga,
+          chapterLabel: chapterLabel,
+          page: page,
+          totalPages: total,
+          posterUrl: widget.cover,
+          openUrl: ShareLink.watchUrl(
+            sourceId: widget.sourceId,
+            url: widget.showUrl,
+            title: widget.showTitle,
+            type: ProviderType.manga,
+            cover: widget.cover,
+          ),
+        ),
+      );
+    }
+
+    if (immediate) {
+      send();
+    } else {
+      _discordDebounce = Timer(const Duration(milliseconds: 1200), send);
+    }
+  }
 
   @override
   void initState() {
     super.initState();
     _pageIndexVN.addListener(_refreshTranslationForPageChanges);
+    _pageIndexVN.addListener(_onDiscordPageChanged);
     _index = widget.startIndex;
     _pageController = PageController();
     _doubleTapZoomController = AnimationController(
@@ -337,7 +384,12 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
     // is only updated on scroll events, so re-derive it from the live
     // ScrollController one last time before that controller goes away.
     ReaderImageBudget.release(); // hands the page bitmaps back to the OS
+    _discordDebounce?.cancel();
+    _pageIndexVN.removeListener(_onDiscordPageChanged);
     _pageIndexVN.removeListener(_refreshTranslationForPageChanges);
+    if (!widget.peek && sl.isRegistered<DiscordRpc>()) {
+      sl<DiscordRpc>().clear(delay: DiscordRpc.playerExitClearDelay);
+    }
     _invalidateMangaTranslationRequests();
     _captureFinalVerticalIndex();
     _flushProgress(); // reader close: don't lose the last-read position
@@ -467,6 +519,7 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
       _preload(start, pages);
       _restoreControllerPositions(start, pages.length);
       _detectWebtoon();
+      _pushDiscordReading(immediate: true);
     } on CloudflareRequiredException catch (error) {
       if (!mounted) return;
       setState(() {
@@ -673,6 +726,7 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
     if (c == null || c == _index || c < 0 || c >= _chapters.length) return;
     setState(() => _index = c);
     _warmedNext = false; // the next chapter to warm is a different one now
+    _pushDiscordReading(immediate: true);
   }
 
   /// Pulls the next chapter onto the END of the strip, so reading past the

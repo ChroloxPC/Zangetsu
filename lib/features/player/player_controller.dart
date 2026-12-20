@@ -4226,6 +4226,9 @@ class PlayerCubit extends Cubit<PlayerState> {
         !sl.isRegistered<DiscordRpc>()) {
       return;
     }
+    final mediaType = (scrobbleTitle != null || malId != null)
+        ? ProviderType.anime
+        : ProviderType.movie;
     unawaited(
       sl<DiscordRpc>().setWatching(
         title: discordTitle,
@@ -4237,6 +4240,8 @@ class PlayerCubit extends Cubit<PlayerState> {
         position: _lastPos,
         duration: _lastDur,
         playing: !_discordPaused,
+        mediaType: mediaType,
+        isSeries: tmdbIsTv || episodes.length > 1,
         // Friend tapping "Open in Zangetsu" lands on this exact title (or the
         // install page without the app). Same anime/movie call as episode
         // enrichment so the link's type hint matches.
@@ -4244,9 +4249,7 @@ class PlayerCubit extends Cubit<PlayerState> {
           sourceId: sourceId,
           url: showUrl,
           title: discordTitle,
-          type: (scrobbleTitle != null || malId != null)
-              ? ProviderType.anime
-              : ProviderType.movie,
+          type: mediaType,
           cover: cover,
         ),
       ),

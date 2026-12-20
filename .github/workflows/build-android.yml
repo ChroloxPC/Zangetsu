@@ -1,0 +1,48 @@
+name: Build & Test Android APK
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.44.7"
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze Discord, Settings & Sources changes
+        run: flutter analyze lib/core/discord lib/features/settings lib/features/reader lib/features/sources
+
+      - name: Run Discord, PreMiD, Spoofer & Repo Install tests
+        run: flutter test test/core/discord test/features/settings/discord_settings_screen_test.dart test/features/settings/premid_and_spoofer_screens_test.dart test/features/sources/repo_install_all_test.dart test/aniyomi/aniyomi_repo_ui_test.dart test/mihon/mihon_repo_tab_test.dart
+
+      - name: Build arm64-v8a release APK (debug-signed)
+        env:
+          ZANGETSU_NO_DISCORD: "1"
+        run: flutter build apk --release --target-platform android-arm64
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: zangetsu-premid-spoofer-arm64
+          path: build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 14
