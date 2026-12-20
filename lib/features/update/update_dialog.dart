@@ -18,6 +18,7 @@ Future<void> maybeShowUpdateDialog(
   BuildContext context, {
   bool manual = false,
 }) async {
+  if (UpdateService.appUpdatesDisabled) return;
   final service = UpdateService();
   final info = await service.checkForUpdate(respectSkip: !manual);
   if (!context.mounted) return;

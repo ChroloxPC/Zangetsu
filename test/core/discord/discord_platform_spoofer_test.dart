@@ -148,4 +148,17 @@ void main() {
 
     await spoofer.stopAll();
   });
+
+  test('spoofer selects zero platforms by default to avoid multi-socket token flags', () async {
+    final spoofer = DiscordPlatformSpoofer(
+      readToken: () async => 'user-token-123',
+      writeToken: (_) async {},
+      clearToken: () async {},
+    );
+    await spoofer.init();
+    expect(spoofer.selectedPlatforms, isEmpty);
+    await spoofer.setMasterEnabled(true);
+    expect(spoofer.readyCount, 0);
+    await spoofer.stopAll();
+  });
 }

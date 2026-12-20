@@ -29,13 +29,13 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Analyze Discord, Settings & Sources changes
+      - name: Analyze Discord, Update, Settings & Sources changes
         run: |
-          flutter analyze lib/core/discord lib/features/settings/premid_settings_screen.dart lib/features/settings/roxy_rpc_settings_screen.dart lib/features/settings/discord_platform_spoofer_screen.dart lib/features/settings/discord_settings_screen.dart lib/features/settings/connected_services_screen.dart lib/features/sources/sources_ui.dart lib/features/sources/bloc
+          flutter analyze lib/core/discord lib/core/update lib/features/update lib/features/settings/premid_settings_screen.dart lib/features/settings/roxy_rpc_settings_screen.dart lib/features/settings/discord_platform_spoofer_screen.dart lib/features/settings/discord_settings_screen.dart lib/features/settings/connected_services_screen.dart lib/features/sources/sources_ui.dart lib/features/sources/bloc
           flutter analyze --no-fatal-infos lib/features/reader lib/features/sources lib/features/settings
 
-      - name: Run Discord, PreMiD, Spoofer & Repo Install tests
-        run: flutter test test/core/discord test/features/settings/discord_settings_screen_test.dart test/features/settings/premid_and_spoofer_screens_test.dart test/features/player/phone_discord_presence_test.dart test/features/sources/repo_install_all_test.dart test/aniyomi/aniyomi_repo_ui_test.dart test/mihon/mihon_repo_tab_test.dart
+      - name: Run Discord, PreMiD, Spoofer, Update & Repo Install tests
+        run: flutter test test/core/discord test/core/update test/features/update test/features/settings/discord_settings_screen_test.dart test/features/settings/premid_and_spoofer_screens_test.dart test/features/player/phone_discord_presence_test.dart test/features/sources/repo_install_all_test.dart test/aniyomi/aniyomi_repo_ui_test.dart test/mihon/mihon_repo_tab_test.dart
 
       - name: Build arm64-v8a release APK (debug-signed)
         env:

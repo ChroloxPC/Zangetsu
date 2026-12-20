@@ -66,26 +66,18 @@ class _FakeSocket extends Fake implements WebSocketChannel {
 }
 
 class _MockDiscordHttp implements HttpClientAdapter {
+  final List<String> paths = [];
+  Map<String, dynamic>? lastExternalAssetsHeaders;
+
   @override
   Future<ResponseBody> fetch(
     RequestOptions options,
     Stream<Uint8List>? requestStream,
     Future<void>? cancelFuture,
   ) async {
-    if (options.path.endsWith('/users/@me')) {
-      return ResponseBody.fromString(
-        jsonEncode({
-          'id': '123456',
-          'username': 'premid_tester',
-          'global_name': 'PreMiD Tester',
-        }),
-        200,
-        headers: {
-          Headers.contentTypeHeader: [Headers.jsonContentType],
-        },
-      );
-    }
+    paths.add(options.path);
     if (options.path.endsWith('/external-assets')) {
+      lastExternalAssetsHeaders = Map<String, dynamic>.from(options.headers);
       return ResponseBody.fromString(
         jsonEncode([
           {'external_asset_path': 'external/mocked-hash/https/cdn.rcd.gg/logo.png'},
@@ -108,6 +100,7 @@ void main() {
 
   late Directory dir;
   late Dio dio;
+  late _MockDiscordHttp mockHttp;
   late List<_FakeSocket> sockets;
   late DiscordRpc rpc;
   String? tokenStore;
@@ -126,7 +119,8 @@ void main() {
     IncognitoMode.notifier.value = false;
     tokenStore = null;
     sockets = [];
-    dio = Dio()..httpClientAdapter = _MockDiscordHttp();
+    mockHttp = _MockDiscordHttp();
+    dio = Dio()..httpClientAdapter = mockHttp;
     final spoofer = DiscordPlatformSpoofer(
       readToken: () async => tokenStore,
       writeToken: (t) async => tokenStore = t,
@@ -155,10 +149,10 @@ void main() {
     await dir.delete(recursive: true);
   });
 
-  test('connectWithToken drives Crunchyroll/Netflix/Reading PreMiD & Roxy+ status over v9 Gateway', () async {
-    final ok = await rpc.connectWithToken('user-token-abc');
-    expect(ok, isTrue);
-    expect(rpc.username, 'premid_tester');
+  test('connectWithToken authenticates via v10 Kizzy Gateway without bare /users/@me REST call', () async {
+    // Schedule server HELLO + READY asynchronously as soon as the socket opens.
+    final connectFuture = rpc.connectWithToken('"user-token-abc"');
+    await Future<void>.delayed(Duration.zero);
     expect(sockets.length, 1);
 
     final sock = sockets.single;
@@ -170,17 +164,29 @@ void main() {
 
     final identify = sock.sent.firstWhere((m) => m['op'] == 2);
     expect(identify['d']['token'], 'user-token-abc');
-    expect(identify['d']['capabilities'], 0);
+    expect(identify['d']['capabilities'], 65);
+    expect(identify['d']['properties']['device'], 'ktor');
+    expect(identify['d'].containsKey('presence'), isFalse);
 
     sock.push({
       'op': 0,
       't': 'READY',
       'd': {
         'session_id': 'sess-1',
-        'user': {'username': 'premid_tester'},
+        'user': {
+          'id': '123456',
+          'username': 'premid_tester',
+          'global_name': 'PreMiD Tester',
+        },
       },
     });
-    await Future<void>.delayed(Duration.zero);
+
+    final ok = await connectFuture;
+    expect(ok, isTrue);
+    expect(rpc.username, 'premid_tester');
+    expect(rpc.displayName, 'PreMiD Tester');
+    expect(tokenStore, 'user-token-abc');
+    expect(mockHttp.paths.any((p) => p.endsWith('/users/@me')), isFalse);
 
     // Custom Status from Roxy+
     await rpc.setRoxyPrefs({
@@ -198,6 +204,13 @@ void main() {
       mediaType: ProviderType.anime,
     );
     await settle();
+
+    expect(mockHttp.lastExternalAssetsHeaders?['X-Super-Properties'], isNotEmpty);
+    expect(mockHttp.lastExternalAssetsHeaders?['Origin'], 'https://discord.com');
+    expect(
+      mockHttp.lastExternalAssetsHeaders?['Referer'],
+      'https://discord.com/channels/@me',
+    );
 
     var op3 = sock.sent.where((m) => m['op'] == 3).last;
     var acts = op3['d']['activities'] as List;
@@ -240,5 +253,18 @@ void main() {
     IncognitoMode.notifier.value = true;
     await settle();
     expect(rpc.currentActivity, isNotNull); // retained or disconnected safely
+  });
+
+  test('connectWithToken rejects invalid token cleanly on 4004 close without storing token', () async {
+    final connectFuture = rpc.connectWithToken('bad-token');
+    await Future<void>.delayed(Duration.zero);
+    expect(sockets.length, 1);
+
+    await sockets.single.sink.close(4004, 'Authentication failed');
+    final ok = await connectFuture;
+    expect(ok, isFalse);
+    expect(tokenStore, isNull);
+    expect(rpc.loggedIn, isFalse);
+    expect(rpc.lastAuthError, contains('4004'));
   });
 }

@@ -15,7 +15,7 @@ import 'premid_presence.dart';
 import 'roxy_rpc.dart';
 
 /// Orchestrates PreMiD + Roxy+ Discord Rich Presence and Multi-Platform Device
-/// Spoofing over the Discord User Gateway (`v9`).
+/// Spoofing over the Discord User Gateway (`v10`, Kizzy-style Identify).
 ///
 /// Replaces Zangetsu's OAuth2/native-SDK RPC completely:
 /// - **Anime** -> PreMiD Crunchyroll spoof
@@ -59,6 +59,7 @@ class DiscordRpc extends ChangeNotifier {
   int? _roxyGameStartMs;
   String? _roxySelectedGameKey;
   final Map<String, String> _assetCache = {}; // "appId|url" -> "mp:..."
+  final Set<String> _failedAssets = {}; // "appId|url" that returned an error
   Timer? _clearTimer;
   Timer? _presenceSendTimer;
 
@@ -137,58 +138,145 @@ class DiscordRpc extends ChangeNotifier {
 
   // ── User Token Authentication ────────────────────────────────────────────
 
-  /// Validates [rawToken] against Discord's `/users/@me` endpoint, persists it
-  /// in Android Keystore via [DiscordTokenStore], enables Activity Sharing,
-  /// and connects the Gateway + Spoofer.
-  Future<bool> connectWithToken(String rawToken) async {
-    final token = rawToken.trim().replaceAll('"', '');
+  /// Sanitizes user-pasted token strings (strips whitespace and surrounding quotes).
+  static String cleanUserToken(String rawToken) {
+    var token = rawToken.trim();
+    while (token.length >= 2 &&
+        ((token.startsWith('"') && token.endsWith('"')) ||
+            (token.startsWith("'") && token.endsWith("'")))) {
+      token = token.substring(1, token.length - 1).trim();
+    }
+    return token;
+  }
+
+  /// Validates [rawToken] directly through the Discord Gateway (`v10` Kizzy
+  /// `IDENTIFY` -> `READY`), avoiding bare `/users/@me` REST hits that cause
+  /// Discord to flag & reset tokens on mobile connections. Persists the token
+  /// in Android Keystore via [DiscordTokenStore] once `READY` succeeds.
+  Future<bool> connectWithToken(
+    String rawToken, {
+    Duration timeout = const Duration(seconds: 12),
+  }) async {
+    final token = cleanUserToken(rawToken);
     if (token.isEmpty) {
       lastAuthError = 'Please enter your Discord token.';
       notifyListeners();
       return false;
     }
-    lastAuthError = null;
-    try {
-      final res = await _dio.get<dynamic>(
-        '${DiscordConfig.api}/users/@me',
-        options: Options(
-          headers: {
-            'Authorization': token,
-            'User-Agent': DiscordConfig.userAgent,
-          },
-          validateStatus: (s) => s != null && s < 500,
-        ),
-      );
-      if (res.statusCode != 200 || res.data is! Map) {
-        final msg = res.data is Map ? res.data['message'] : null;
-        lastAuthError =
-            'Discord rejected the token (HTTP ${res.statusCode}${msg == null ? '' : ': $msg'}).';
-        notifyListeners();
-        return false;
-      }
-      final d = res.data as Map;
-      final id = '${d['id'] ?? ''}';
-      final uname = '${d['username'] ?? ''}';
-      final disp = '${d['global_name'] ?? d['username'] ?? ''}';
-      final avatar = DiscordConfig.avatarUrl(id, d['avatar'] as String?) ?? '';
-
-      await _maybeBox?.put('username', uname);
-      await _maybeBox?.put('displayName', disp);
-      await _maybeBox?.put('avatarUrl', avatar);
-      _enabled = true;
-      await _maybeBox?.put('enabled', true);
-      await _disconnect();
-      await platformSpoofer.setUserToken(token);
-      if (_canRun) {
-        await _applyIdleOrMedia();
-        unawaited(_connect());
-      }
-      notifyListeners();
-      return true;
-    } catch (e) {
-      lastAuthError = 'Could not verify Discord token: $e';
+    if (token.toLowerCase().startsWith('bot ')) {
+      lastAuthError =
+          'Please enter your personal Discord user token, not a Bot token.';
       notifyListeners();
       return false;
+    }
+    if (RegExp(r'\s').hasMatch(token)) {
+      lastAuthError =
+          'Invalid token format (contains spaces or line breaks).';
+      notifyListeners();
+      return false;
+    }
+
+    lastAuthError = null;
+    await _disconnect();
+
+    final authCompleter = Completer<DiscordReadyUser?>();
+    DiscordReadyUser? capturedUser;
+
+    void finishAuth(DiscordReadyUser? user) {
+      if (!authCompleter.isCompleted) {
+        authCompleter.complete(user);
+      }
+    }
+
+    debugPrint('[discord] verifying token over v10 user gateway');
+    final gw = DiscordGateway(
+      token,
+      capabilities: 65,
+      webSocketFactory: _wsFactory,
+      onReadyUser: (user) {
+        capturedUser = user;
+        unawaited(_storeReadyUser(user));
+        finishAuth(user);
+      },
+      onStateChanged: (state, {username, error}) {
+        if (state == DiscordGatewayState.ready) {
+          final fallback = DiscordReadyUser(
+            id: capturedUser?.id ?? '',
+            username: username ?? capturedUser?.username ?? '',
+            displayName: capturedUser?.displayName ?? username ?? '',
+            avatarHash: capturedUser?.avatarHash,
+          );
+          if (capturedUser == null && (username?.isNotEmpty ?? false)) {
+            unawaited(_maybeBox?.put('username', username));
+          }
+          finishAuth(capturedUser ?? fallback);
+        } else if (state == DiscordGatewayState.authFailed) {
+          lastAuthError =
+              error ??
+              'Discord rejected the token (Authentication failed).';
+          finishAuth(null);
+        } else if (state == DiscordGatewayState.error &&
+            !authCompleter.isCompleted) {
+          lastAuthError = error ?? 'Could not reach Discord Gateway.';
+          finishAuth(null);
+        }
+        notifyListeners();
+      },
+      onAuthFailure: () async {
+        lastAuthError =
+            'Discord rejected the user token. Please check and re-enter it.';
+        finishAuth(null);
+        notifyListeners();
+      },
+    );
+
+    _gateway = gw;
+    gw.connect();
+
+    DiscordReadyUser? readyUser;
+    try {
+      readyUser = await authCompleter.future.timeout(timeout);
+    } on TimeoutException {
+      lastAuthError ??=
+          'Timed out waiting for Discord Gateway response. Check your internet connection.';
+      readyUser = null;
+    }
+
+    if (readyUser == null) {
+      if (identical(_gateway, gw)) {
+        _gateway = null;
+      }
+      await gw.close();
+      notifyListeners();
+      return false;
+    }
+
+    _enabled = true;
+    await _storeReadyUser(readyUser);
+    await _maybeBox?.put('enabled', true);
+    await platformSpoofer.setUserToken(token);
+    if (_canRun && identical(_gateway, gw)) {
+      await _applyIdleOrMedia();
+      gw.setPresence(
+        _effectiveActivity,
+        status: presenceStatus,
+        extraActivities: _extraActivities(),
+      );
+    }
+    notifyListeners();
+    return true;
+  }
+
+  Future<void> _storeReadyUser(DiscordReadyUser user) async {
+    if (user.username.isNotEmpty) {
+      await _maybeBox?.put('username', user.username);
+    }
+    if (user.displayName.isNotEmpty) {
+      await _maybeBox?.put('displayName', user.displayName);
+    }
+    final avatar = DiscordConfig.avatarUrl(user.id, user.avatarHash);
+    if (avatar != null) {
+      await _maybeBox?.put('avatarUrl', avatar);
     }
   }
 
@@ -201,6 +289,8 @@ class DiscordRpc extends ChangeNotifier {
     }
     _mediaActivity = null;
     _effectiveActivity = null;
+    _assetCache.clear();
+    _failedAssets.clear();
     lastAuthError = null;
     await _disconnect();
     notifyListeners();
@@ -668,11 +758,12 @@ class DiscordRpc extends ChangeNotifier {
       debugPrint('[discord] connect skipped (no user token)');
       return;
     }
-    debugPrint('[discord] connecting v9 user gateway');
+    debugPrint('[discord] connecting v10 user gateway');
     _gateway = DiscordGateway(
       token,
-      capabilities: 0,
+      capabilities: 65,
       webSocketFactory: _wsFactory,
+      onReadyUser: (user) => unawaited(_storeReadyUser(user)),
       onStateChanged: (state, {username, error}) {
         if (username != null && username.isNotEmpty) {
           unawaited(_maybeBox?.put('username', username));
@@ -713,7 +804,9 @@ class DiscordRpc extends ChangeNotifier {
   /// Resolves an image URL into a Discord-accepted `mp:...` key.
   /// - `mp:...` and numeric asset IDs pass through untouched
   /// - `cdn.discordapp.com` / `media.discordapp.net` URLs convert to `mp:...`
-  /// - Other `http(s)` URLs are proxied via `/api/v9/applications/{appId}/external-assets`
+  /// - Other `http(s)` URLs are proxied via `/api/v10/applications/{appId}/external-assets`
+  ///   with full `X-Super-Properties` + browser headers, and failures are cached
+  ///   so Discord is never hammered repeatedly.
   /// - Never returns an unproxied `https://` URL (Discord drops raw URLs).
   Future<String?> _resolveAsset(
     String? url, {
@@ -726,6 +819,7 @@ class DiscordRpc extends ChangeNotifier {
     final cacheKey = '$applicationId|$url';
     final cached = _assetCache[cacheKey];
     if (cached != null) return cached;
+    if (_failedAssets.contains(cacheKey)) return null;
 
     final token = platformSpoofer.userToken;
     if (token == null || token.isEmpty) return null;
@@ -738,10 +832,7 @@ class DiscordRpc extends ChangeNotifier {
             'urls': [url],
           },
           options: Options(
-            headers: {
-              'Authorization': token,
-              'User-Agent': DiscordConfig.userAgent,
-            },
+            headers: DiscordConfig.restHeaders(token),
             validateStatus: (s) => s != null && s < 500,
           ),
         );
@@ -755,11 +846,20 @@ class DiscordRpc extends ChangeNotifier {
               return key;
             }
           }
+        } else if (r.statusCode == 401 ||
+            r.statusCode == 403 ||
+            r.statusCode == 429) {
+          debugPrint(
+            '[discord] external-assets ($appId) HTTP ${r.statusCode} — skipping proxy',
+          );
+          _failedAssets.add(cacheKey);
+          return null;
         }
       } catch (e) {
         debugPrint('[discord] external-assets ($appId) failed: $e');
       }
     }
+    _failedAssets.add(cacheKey);
     return null;
   }
 }

@@ -232,12 +232,7 @@ class _SpoofSession {
     _ready = false;
     onUpdate(platform, SpoofConnectionState.connecting);
     try {
-      final ua =
-          platform.properties['browser_user_agent'] ?? DiscordConfig.userAgent;
-      _ch = wsFactory(
-        Uri.parse(DiscordConfig.gatewayUrl),
-        headers: {'User-Agent': ua},
-      );
+      _ch = wsFactory(Uri.parse(DiscordConfig.gatewayUrl));
       _sub = _ch!.stream.listen(
         _onMessage,
         onDone: _onDone,
@@ -269,6 +264,8 @@ class _SpoofSession {
     onSessionsReplace(clients);
   }
 
+  int _invalidSessionCount = 0;
+
   void _onMessage(dynamic raw) {
     if (_closed) return;
     Map<String, dynamic> msg;
@@ -299,13 +296,23 @@ class _SpoofSession {
       case 7: // RECONNECT
         _open();
       case 9: // INVALID SESSION
-        Future<void>.delayed(const Duration(seconds: 2), () {
+        _invalidSessionCount++;
+        if (_invalidSessionCount >= 2) {
+          _closed = true;
+          _cleanupSocket();
+          onUpdate(platform, SpoofConnectionState.authFailed);
+          onAuthRejected(platform);
+          return;
+        }
+        _reconnectTimer?.cancel();
+        _reconnectTimer = Timer(const Duration(seconds: 5), () {
           if (!_closed) _open();
         });
       case 0: // DISPATCH
         final t = msg['t'] as String?;
         if (t == 'READY') {
           _ready = true;
+          _invalidSessionCount = 0;
           final d = msg['d'] as Map?;
           final user = d?['user'] as Map?;
           final name = (user?['username'] ?? user?['global_name'])?.toString();
@@ -357,9 +364,18 @@ class _SpoofSession {
     }
   }
 
+  static const Set<int> _fatalCloseCodes = {
+    4004,
+    4010,
+    4011,
+    4012,
+    4013,
+    4014,
+  };
+
   void _onDone() {
     final code = _ch?.closeCode;
-    if (code == 4004) {
+    if (code != null && _fatalCloseCodes.contains(code)) {
       _cleanupSocket();
       _closed = true;
       onUpdate(platform, SpoofConnectionState.authFailed);
@@ -410,7 +426,7 @@ class DiscordPlatformSpoofer extends ChangeNotifier {
     Future<void> Function(String token)? writeToken,
     Future<void> Function()? clearToken,
     List<Map<String, dynamic>> Function()? getActivities,
-    Duration staggerDelay = const Duration(milliseconds: 500),
+    Duration staggerDelay = const Duration(seconds: 2),
   }) : _wsFactory = webSocketFactory ?? _defaultConnect,
        _readToken = readToken ?? DiscordTokenStore.read,
        _writeToken = writeToken ?? DiscordTokenStore.write,
@@ -448,9 +464,7 @@ class DiscordPlatformSpoofer extends ChangeNotifier {
   String? _userToken;
   String? _spoofedUsername;
   String? _lastError;
-  Set<SpoofPlatform> _selectedPlatforms = Set<SpoofPlatform>.from(
-    SpoofPlatform.values,
-  );
+  Set<SpoofPlatform> _selectedPlatforms = <SpoofPlatform>{};
   List<String> _activeSessionClients = const [];
 
   Box? get _box => Hive.isBoxOpen(boxName) ? Hive.box(boxName) : null;

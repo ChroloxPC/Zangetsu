@@ -45,6 +45,10 @@ class UpdateInfo {
 /// the latest tag to the running build, downloads the matching APK and hands it
 /// to the Android package installer. The repo is public, so no token is needed.
 class UpdateService {
+  /// Disabled in custom builds so the app never checks for, prompts, or
+  /// downloads upstream Zangetsu app updates.
+  static bool appUpdatesDisabled = true;
+
   static const String _repo = 'Spyou/Zangetsu';
   // GitHub first, Codeberg as a backup if GitHub is unreachable. Both return
   // the same release JSON shape (Forgejo mirrors GitHub's API).
@@ -69,6 +73,7 @@ class UpdateService {
   /// version the user chose to skip). Returns null on no-update or any error —
   /// callers must treat null as "nothing to do" (never throws).
   Future<UpdateInfo?> checkForUpdate({bool respectSkip = false}) async {
+    if (appUpdatesDisabled) return null;
     try {
       final beta = await betaOptIn();
       final release = beta
@@ -170,6 +175,9 @@ class UpdateService {
     int expectedSize = 0,
     void Function(double progress)? onProgress,
   }) async {
+    if (appUpdatesDisabled) {
+      throw StateError('App updates are disabled in this build.');
+    }
     final dir = await getTemporaryDirectory();
     final path = '${dir.path}/zangetsu-update.apk';
     final file = File(path);

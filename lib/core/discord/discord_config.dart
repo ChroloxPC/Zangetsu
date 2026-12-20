@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 /// Discord Gateway, PreMiD, and Roxy+ RPC constants.
 class DiscordConfig {
   DiscordConfig._();
@@ -8,18 +10,58 @@ class DiscordConfig {
 
   static const String appName = 'PreMiD';
 
-  /// Discord REST API base (v9, matching discord.js-selfbot-v13 / Roxy+).
-  static const String api = 'https://discord.com/api/v9';
+  /// Discord REST API base (v10).
+  static const String api = 'https://discord.com/api/v10';
 
-  /// Discord Gateway WebSocket URL (v9 JSON).
+  /// Discord Gateway WebSocket URL (v10 JSON, matching Kizzy).
   static const String gatewayUrl =
-      'wss://gateway.discord.gg/?v=9&encoding=json';
+      'wss://gateway.discord.gg/?v=10&encoding=json';
 
-  /// Desktop Discord Client User-Agent (from Roxy+ / discord.js-selfbot-v13).
+  /// Browser User-Agent matching [superPropertiesBase64] for REST requests.
   static const String userAgent =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-      '(KHTML, like Gecko) discord/1.0.9210 Chrome/134.0.6998.205 '
-      'Electron/35.3.0 Safari/537.36';
+      '(KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
+
+  static final String superPropertiesBase64 = base64Encode(
+    utf8.encode(
+      jsonEncode({
+        'os': 'Windows',
+        'browser': 'Chrome',
+        'device': '',
+        'system_locale': 'en-US',
+        'browser_user_agent': userAgent,
+        'browser_version': '134.0.0.0',
+        'os_version': '10',
+        'referrer': '',
+        'referring_domain': '',
+        'referrer_current': '',
+        'referring_domain_current': '',
+        'release_channel': 'stable',
+        'client_build_number': 380500,
+        'client_event_source': null,
+      }),
+    ),
+  );
+
+  /// Full browser-matched REST headers (`X-Super-Properties` + CORS metadata)
+  /// so Discord does not flag external-asset resolution as a bare token scrape.
+  static Map<String, String> restHeaders(String token) => {
+    'Authorization': token,
+    'User-Agent': userAgent,
+    'X-Super-Properties': superPropertiesBase64,
+    'X-Discord-Locale': 'en-US',
+    'X-Discord-Timezone': 'UTC',
+    'Origin': 'https://discord.com',
+    'Referer': 'https://discord.com/channels/@me',
+    'Accept': '*/*',
+    'Accept-Language': 'en-US,en;q=0.9',
+    'Sec-Ch-Ua': '"Chromium";v="134", "Not:A-Brand";v="24"',
+    'Sec-Ch-Ua-Mobile': '?0',
+    'Sec-Ch-Ua-Platform': '"Windows"',
+    'Sec-Fetch-Dest': 'empty',
+    'Sec-Fetch-Mode': 'cors',
+    'Sec-Fetch-Site': 'same-origin',
+  };
 
   static bool get configured => true;
 

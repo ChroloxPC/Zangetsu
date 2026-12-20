@@ -1271,7 +1271,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       keywords:
           'about version app info license developers credits team '
           'contributors social discord telegram how it works guide '
-          'check updates upgrade latest beta prerelease support donate coffee',
+          'support donate coffee',
       onTap: () => _push(const AboutSettingsScreen()),
     ),
   ];

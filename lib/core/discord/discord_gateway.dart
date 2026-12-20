@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:web_socket_channel/io.dart';
@@ -11,34 +10,36 @@ import 'discord_presence.dart';
 
 enum DiscordGatewayState { disconnected, connecting, ready, authFailed, error }
 
+class DiscordReadyUser {
+  const DiscordReadyUser({
+    required this.id,
+    required this.username,
+    required this.displayName,
+    this.avatarHash,
+  });
+
+  final String id;
+  final String username;
+  final String displayName;
+  final String? avatarHash;
+}
+
 typedef DiscordWebSocketFactory =
     WebSocketChannel Function(Uri uri, {Map<String, dynamic>? headers});
 
-String _randomUuidV4() {
-  final r = Random.secure();
-  final bytes = List<int>.generate(16, (_) => r.nextInt(256));
-  bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  String hex(int i) => bytes[i].toRadixString(16).padLeft(2, '0');
-  return '${hex(0)}${hex(1)}${hex(2)}${hex(3)}-'
-      '${hex(4)}${hex(5)}-'
-      '${hex(6)}${hex(7)}-'
-      '${hex(8)}${hex(9)}-'
-      '${hex(10)}${hex(11)}${hex(12)}${hex(13)}${hex(14)}${hex(15)}';
-}
-
-/// Discord Gateway (v9) WebSocket client modeled after `discord.js-selfbot-v13`
-/// (`roxy-plus-main`):
-/// - Connects with desktop `User-Agent` header
-/// - Sends `op: 2 IDENTIFY` with full Discord Client properties (`capabilities: 0`)
-/// - Supports `op: 6 RESUME`, heartbeating, and `op: 3` Presence updates
-///   carrying both Rich Presence (`PreMiD` / `Roxy+`) and Custom Status (`type: 4`).
+/// Discord Gateway (`v=10`) WebSocket client modeled after `dead8309/Kizzy`:
+/// - Authenticates purely over Gateway without bare REST `/users/@me` calls
+/// - Sends minimal `Kizzy` `op: 2 IDENTIFY` (`capabilities: 65`) with no fake
+///   outdated Electron build numbers or random launch UUIDs
+/// - Applies `op: 3` Presence ONLY after `READY` (deduplicated)
+/// - Stops cleanly on `4004`/fatal close codes without reconnect spam.
 class DiscordGateway {
   DiscordGateway(
     this._token, {
     this.onAuthFailure,
+    this.onReadyUser,
     this.onStateChanged,
-    this.capabilities = 0,
+    this.capabilities = 65,
     Map<String, dynamic>? properties,
     DiscordWebSocketFactory? webSocketFactory,
   }) : _properties = properties ?? defaultDesktopProperties(),
@@ -51,32 +52,22 @@ class DiscordGateway {
     return IOWebSocketChannel.connect(uri, headers: headers);
   }
 
-  /// Exact desktop properties from `roxy-plus-main` (`discord.js-selfbot-v13`).
+  /// Minimal Kizzy-proven Identify properties that avoid token-stealer flags
+  /// on Android mobile connections.
   static Map<String, dynamic> defaultDesktopProperties() => {
     'os': 'Windows',
     'browser': 'Discord Client',
-    'release_channel': 'stable',
-    'client_version': '1.0.9210',
-    'os_version': '10.0.19044',
-    'os_arch': 'x64',
-    'app_arch': 'x64',
-    'system_locale': 'en-US',
-    'has_client_mods': false,
-    'client_launch_id': _randomUuidV4(),
-    'browser_user_agent': DiscordConfig.userAgent,
-    'browser_version': '35.3.0',
-    'os_sdk_version': '19044',
-    'client_build_number': 455964,
-    'native_build_number': 69976,
-    'client_event_source': null,
-    'launch_signature': _randomUuidV4(),
-    'client_heartbeat_session_id': _randomUuidV4(),
-    'client_app_state': 'focused',
+    'device': 'ktor',
   };
 
   String _token;
   final Future<void> Function()? onAuthFailure;
-  final void Function(DiscordGatewayState state, {String? username, String? error})?
+  final void Function(DiscordReadyUser user)? onReadyUser;
+  final void Function(
+    DiscordGatewayState state, {
+    String? username,
+    String? error,
+  })?
   onStateChanged;
   final int capabilities;
   final Map<String, dynamic> _properties;
@@ -92,6 +83,8 @@ class DiscordGateway {
   bool _acked = true;
   bool _ready = false;
   bool _closed = false;
+  int _invalidSessionCount = 0;
+  String? _lastSentPresenceJson;
 
   DiscordGatewayState _state = DiscordGatewayState.disconnected;
   String? _connectedUsername;
@@ -126,16 +119,14 @@ class DiscordGateway {
     _cleanupSocket();
     if (_closed) return;
     _ready = false;
-    final target = (useResumeUrl && _resumeGatewayUrl != null)
-        ? '$_resumeGatewayUrl/?v=9&encoding=json'
+    final baseResume = _resumeGatewayUrl?.replaceFirst(RegExp(r'/+$'), '');
+    final target = (useResumeUrl && baseResume != null && baseResume.isNotEmpty)
+        ? '$baseResume/?v=10&encoding=json'
         : DiscordConfig.gatewayUrl;
     _setState(DiscordGatewayState.connecting);
     debugPrint('[discord] gateway opening $target');
     try {
-      _ch = _wsFactory(
-        Uri.parse(target),
-        headers: {'User-Agent': DiscordConfig.userAgent},
-      );
+      _ch = _wsFactory(Uri.parse(target));
       _sub = _ch!.stream.listen(
         _onMessage,
         onDone: _onDone,
@@ -186,51 +177,87 @@ class DiscordGateway {
         _open(useResumeUrl: true);
       case 9: // INVALID SESSION
         final resumable = msg['d'] == true;
-        debugPrint('[discord] gateway invalid session (op 9, resumable=$resumable)');
+        debugPrint(
+          '[discord] gateway invalid session (op 9, resumable=$resumable)',
+        );
         if (!resumable) {
           _sessionId = null;
           _seq = null;
+          _invalidSessionCount++;
+          if (_invalidSessionCount >= 2) {
+            _closed = true;
+            _cleanupSocket();
+            _setState(
+              DiscordGatewayState.authFailed,
+              error: 'Discord rejected the gateway session (op 9).',
+            );
+            if (onAuthFailure != null) unawaited(onAuthFailure!());
+            return;
+          }
         }
-        Future<void>.delayed(const Duration(seconds: 2), () {
+        _reconnectTimer?.cancel();
+        _reconnectTimer = Timer(const Duration(seconds: 4), () {
           if (!_closed) _open(useResumeUrl: resumable);
         });
       case 0: // DISPATCH
         final t = msg['t'] as String?;
         if (t == 'READY') {
           _ready = true;
+          _invalidSessionCount = 0;
+          _lastSentPresenceJson = null;
           final d = msg['d'] as Map?;
           _sessionId = d?['session_id'] as String?;
           _resumeGatewayUrl = d?['resume_gateway_url'] as String?;
           final user = d?['user'] as Map?;
-          final name = (user?['username'] ?? user?['global_name'] ?? '?')
-              .toString();
-          debugPrint('[discord] gateway READY as $name — pushing presence');
+          final id = '${user?['id'] ?? ''}';
+          final username = '${user?['username'] ?? ''}';
+          final globalName = '${user?['global_name'] ?? ''}';
+          final displayName = globalName.isNotEmpty ? globalName : username;
+          final avatarHash = user?['avatar'] as String?;
+          final name = username.isNotEmpty
+              ? username
+              : (displayName.isNotEmpty ? displayName : '?');
+          debugPrint('[discord] gateway READY as $name');
+          if (onReadyUser != null && user != null) {
+            onReadyUser!(
+              DiscordReadyUser(
+                id: id,
+                username: username,
+                displayName: displayName,
+                avatarHash: avatarHash,
+              ),
+            );
+          }
           _setState(DiscordGatewayState.ready, username: name);
-          _sendPresence(_pending, _pendingStatus, _pendingExtra);
+          if (_pending != null ||
+              _pendingStatus != 'online' ||
+              _pendingExtra.isNotEmpty) {
+            _sendPresence(_pending, _pendingStatus, _pendingExtra);
+          }
         } else if (t == 'RESUMED') {
           _ready = true;
+          _invalidSessionCount = 0;
+          _lastSentPresenceJson = null;
           _setState(DiscordGatewayState.ready);
-          _sendPresence(_pending, _pendingStatus, _pendingExtra);
+          if (_pending != null ||
+              _pendingStatus != 'online' ||
+              _pendingExtra.isNotEmpty) {
+            _sendPresence(_pending, _pendingStatus, _pendingExtra);
+          }
         }
     }
   }
 
   void _identify() {
-    debugPrint('[discord] gateway IDENTIFY');
+    debugPrint('[discord] gateway IDENTIFY (v10)');
     _send({
       'op': 2,
       'd': {
         'token': _token,
         'capabilities': capabilities,
-        'properties': _properties,
-        'presence': discordPresenceUpdate(
-          _pending,
-          _pending?.applicationId ?? DiscordConfig.applicationId,
-          status: _pendingStatus,
-          extraActivities: _pendingExtra,
-        ),
         'compress': false,
-        'client_state': {'guild_versions': <String, dynamic>{}},
+        'large_threshold': 100,
+        'properties': _properties,
       },
     });
   }
@@ -279,21 +306,22 @@ class DiscordGateway {
     String status,
     List<Map<String, dynamic>> extra,
   ) {
+    final payload = discordPresenceUpdate(
+      a,
+      a?.applicationId ?? DiscordConfig.applicationId,
+      status: status,
+      extraActivities: extra,
+    );
+    final encoded = jsonEncode(payload);
+    if (encoded == _lastSentPresenceJson) return;
+    _lastSentPresenceJson = encoded;
     debugPrint(
       a == null
           ? '[discord] sending presence clear (extra=${extra.length}, status=$status)'
           : '[discord] sending presence appId=${a.applicationId} type=${a.type} '
               'name="${a.name}" details=${a.details} status=$status',
     );
-    _send({
-      'op': 3,
-      'd': discordPresenceUpdate(
-        a,
-        a?.applicationId ?? DiscordConfig.applicationId,
-        status: status,
-        extraActivities: extra,
-      ),
-    });
+    _send({'op': 3, 'd': payload});
   }
 
   void _startHeartbeat(int intervalMs) {
@@ -330,18 +358,28 @@ class DiscordGateway {
     }
   }
 
+  static const Set<int> _fatalCloseCodes = {
+    4004,
+    4010,
+    4011,
+    4012,
+    4013,
+    4014,
+  };
+
   void _onDone() {
     final code = _ch?.closeCode;
     debugPrint(
       '[discord] gateway socket closed code=$code '
       'ready=$_ready closed=$_closed',
     );
-    if (code == 4004) {
+    if (code != null && _fatalCloseCodes.contains(code)) {
       _cleanupSocket();
       _closed = true;
       _setState(
         DiscordGatewayState.authFailed,
-        error: 'Authentication failed (close code 4004). Check your Discord token.',
+        error:
+            'Authentication failed (close code $code). Check your Discord token.',
       );
       if (onAuthFailure != null) unawaited(onAuthFailure!());
       return;
