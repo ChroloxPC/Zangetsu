@@ -847,9 +847,9 @@ class _CsScreenTvRepoSectionState extends State<_CsScreenTvRepoSection> {
                       children: [
                         if (uninstalled.isNotEmpty)
                           TvListFocusable(
-                            onTap: _installingAll
-                                ? null
-                                : () => _installAll(uninstalled),
+                            onTap: () {
+                              if (!_installingAll) _installAll(uninstalled);
+                            },
                             semanticLabel:
                                 '$title, install all (${uninstalled.length})',
                             child: ExcludeSemantics(

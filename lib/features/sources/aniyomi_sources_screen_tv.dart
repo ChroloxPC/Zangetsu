@@ -745,9 +745,9 @@ class _AniScreenTvRepoSectionState extends State<_AniScreenTvRepoSection> {
                     Padding(
                       padding: const EdgeInsetsDirectional.only(end: 6),
                       child: TvListFocusable(
-                        onTap: _installingAll
-                            ? null
-                            : () => _installAll(uninstalled),
+                        onTap: () {
+                          if (!_installingAll) _installAll(uninstalled);
+                        },
                         semanticLabel:
                             '$_repoDisplayName, install all (${uninstalled.length})',
                         child: ExcludeSemantics(

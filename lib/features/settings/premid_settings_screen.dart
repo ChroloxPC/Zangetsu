@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../../core/di/injector.dart';
 import '../../core/discord/discord_config.dart';
-import '../../core/discord/discord_presence.dart';
 import '../../core/discord/discord_rpc.dart';
 import '../../core/discord/premid_presence.dart';
 import '../../core/models/provider_info.dart';
@@ -567,10 +566,10 @@ class _PreMiDSettingsScreenState extends State<PreMiDSettingsScreen> {
     };
 
     if (spec == null) {
-      return const SettingsCard(
+      return SettingsCard(
         children: [
           Padding(
-            padding: EdgeInsets.all(18),
+            padding: const EdgeInsets.all(18),
             child: Text(
               'Hidden by current PreMiD filter settings.',
               style: AppText.caption,

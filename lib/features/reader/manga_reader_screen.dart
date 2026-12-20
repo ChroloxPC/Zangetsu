@@ -301,9 +301,9 @@ class _MangaReaderScreenState extends State<MangaReaderScreen>
           : 'Chapter ${chapterNumberLabel(_chapters, _index)}';
       final slot = _slotAt(_pageIndex);
       final page = slot != null
-          ? slot.pageIdx + 1
+          ? slot.pageInChapter + 1
           : (pages != null && pages.isNotEmpty ? _pageIndex + 1 : null);
-      final total = slot?.chapterCount ?? pages?.length;
+      final total = slot?.chapterPages ?? pages?.length;
       unawaited(
         sl<DiscordRpc>().setReading(
           title: widget.showTitle,
