@@ -1,36 +1,80 @@
-import 'dart:io';
-
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive/hive.dart';
 import 'package:watch_app/core/di/injector.dart';
 import 'package:watch_app/core/discord/discord_platform_spoofer.dart';
 import 'package:watch_app/core/discord/discord_rpc.dart';
+import 'package:watch_app/core/discord/premid_presence.dart';
 import 'package:watch_app/features/settings/discord_platform_spoofer_screen.dart';
 import 'package:watch_app/features/settings/premid_settings_screen.dart';
 
-void main() {
-  late Directory dir;
-  late DiscordRpc rpc;
-  late Dio dio;
+class _FakeDiscordRpc extends DiscordRpc {
+  _FakeDiscordRpc(Dio dio, {required super.platformSpoofer}) : super(dio);
 
-  setUpAll(() async {
-    dir = await Directory.systemTemp.createTemp('premid_spoofer_ui');
-    Hive.init(dir.path);
-    await Hive.openBox(DiscordRpc.boxName);
-  });
+  final Map<String, Object> prefs = {};
+
+  @override
+  bool get premidEnabled => prefs['premidEnabled'] as bool? ?? false;
+
+  @override
+  bool get browsingShowsTitle => prefs['browsingTitle'] as bool? ?? true;
+
+  @override
+  bool get showWhenPaused => prefs['showPaused'] as bool? ?? true;
+
+  @override
+  bool get showPresenceButton => prefs['showButton'] as bool? ?? true;
+
+  @override
+  String get presenceButtonLabel => prefs['buttonLabel'] as String? ?? '';
+
+  @override
+  PreMiDConfig get premidConfig => PreMiDConfig(
+    enabled: premidEnabled,
+    animeCrunchyrollSpoof: prefs['premidAnimeCrunchyroll'] as bool? ?? true,
+    movieNetflixSpoof: prefs['premidMovieNetflix'] as bool? ?? true,
+    readingSpoof: prefs['premidReadingSpoof'] as bool? ?? true,
+    readingEmoji: prefs['premidReadingEmoji'] as String? ?? '📖',
+    privacyMode: prefs['premidPrivacyMode'] as bool? ?? false,
+    titleAsPresence: prefs['premidTitleAsPresence'] as bool? ?? true,
+    showBrowsingActivity: browsingShowsTitle,
+    showCover: prefs['premidShowCover'] as bool? ?? true,
+    showTimestamps: prefs['premidShowTimestamps'] as bool? ?? true,
+    showSmallImages: prefs['premidShowSmallImages'] as bool? ?? true,
+    showWhenPaused: showWhenPaused,
+    netflixShowMovies: prefs['premidNetflixShowMovies'] as bool? ?? true,
+    netflixShowSeries: prefs['premidNetflixShowSeries'] as bool? ?? true,
+    netflixLogoType: prefs['premidNetflixLogoType'] as int? ?? 1,
+    statusDisplayType: prefs['premidStatusDisplayType'] as int? ?? 0,
+    showButton: showPresenceButton,
+    buttonLabel: presenceButtonLabel,
+    useUserTokenForRpc: prefs['premidUseUserToken'] as bool? ?? true,
+  );
+
+  @override
+  Future<void> setPreMiDPref(String key, Object value) async {
+    prefs[key] = value;
+  }
+
+  @override
+  Future<void> setPresencePref(String key, Object value) async {
+    prefs[key] = value;
+  }
+}
+
+void main() {
+  late _FakeDiscordRpc rpc;
+  late Dio dio;
 
   setUp(() async {
     await sl.reset();
-    await Hive.box(DiscordRpc.boxName).clear();
     dio = Dio();
     final spoofer = DiscordPlatformSpoofer(
       readToken: () async => null,
       writeToken: (_) async {},
       clearToken: () async {},
     );
-    rpc = DiscordRpc(dio, platformSpoofer: spoofer);
+    rpc = _FakeDiscordRpc(dio, platformSpoofer: spoofer);
     sl.registerSingleton<DiscordRpc>(rpc);
   });
 
@@ -38,11 +82,6 @@ void main() {
     await rpc.platformSpoofer.stopAll();
     dio.close();
     await sl.reset();
-  });
-
-  tearDownAll(() async {
-    await Hive.close();
-    await dir.delete(recursive: true);
   });
 
   testWidgets('PreMiDSettingsScreen toggles integration and switches previews', (

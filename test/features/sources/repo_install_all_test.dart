@@ -63,7 +63,7 @@ void main() {
           body: AniyomiRepoTab(
             repoUrls: const ['https://repo.example.com'],
             onRemoveRepo: (_) {},
-            fetchFn: (_) async => entries,
+            fetchIndexFn: (_) async => entries,
             installedPkgsFn: installed.contains,
             installFn: (entry) async {
               called.add(entry.pkg);
@@ -100,7 +100,7 @@ void main() {
           body: MihonRepoTab(
             repoUrls: const ['https://repo.example.com'],
             onRemoveRepo: (_) {},
-            fetchFn: (_) async => entries,
+            fetchIndexFn: (_) async => entries,
             installedPkgsFn: installed.contains,
             installFn: (entry) async {
               called.add(entry.pkg);
