@@ -113,6 +113,7 @@ void main() {
     expect(find.byType(Switch), findsNothing);
     expect(find.text('Krishna'), findsNothing);
     expect(find.text('Discord status'), findsNothing);
-    expect(await DiscordLoginChannel.openLogin(isTv: true), isNull);
+    final res = await tester.runAsync(() => DiscordLoginChannel.openLogin(isTv: true));
+    expect(res, isNull);
   });
 }
