@@ -2,7 +2,7 @@ name: Build & Test Android APK
 
 on:
   push:
-    branches: ["main", "master"]
+    branches: ["main", "master", "custom-premid-spoofer"]
   pull_request:
   workflow_dispatch:
 
