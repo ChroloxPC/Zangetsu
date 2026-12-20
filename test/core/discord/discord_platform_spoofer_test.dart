@@ -75,7 +75,7 @@ void main() {
     String? storedToken = 'user-token-123';
 
     final spoofer = DiscordPlatformSpoofer(
-      webSocketFactory: (_) {
+      webSocketFactory: (_, {headers}) {
         final ch = _FakeWebSocketChannel();
         sockets.add(ch);
         return ch;
@@ -83,6 +83,10 @@ void main() {
       readToken: () async => storedToken,
       writeToken: (t) async => storedToken = t,
       clearToken: () async => storedToken = null,
+      getActivities: () => [
+        {'name': 'Crunchyroll', 'type': 3},
+      ],
+      staggerDelay: Duration.zero,
     );
 
     await spoofer.init();
@@ -106,7 +110,8 @@ void main() {
         .toList();
     expect(payloads[0]['op'], 2);
     expect(payloads[0]['d']['token'], 'user-token-123');
-    expect(payloads[0]['d']['capabilities'], 4093);
+    expect(payloads[0]['d']['capabilities'], 0);
+    expect((payloads[0]['d']['presence']['activities'] as List).single['name'], 'Crunchyroll');
     expect(
       {payloads[0]['d']['properties']['browser'], payloads[1]['d']['properties']['browser']},
       {'Discord Client', 'Discord VR'},

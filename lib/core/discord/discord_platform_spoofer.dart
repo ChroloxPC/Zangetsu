@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:hive/hive.dart';
+import 'package:web_socket_channel/io.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'discord_config.dart';
@@ -150,35 +151,31 @@ enum SpoofPlatform {
 
 enum SpoofConnectionState { disconnected, connecting, ready, authFailed, error }
 
-typedef SpoofWebSocketFactory = WebSocketChannel Function(Uri uri);
+typedef SpoofWebSocketFactory =
+    WebSocketChannel Function(Uri uri, {Map<String, dynamic>? headers});
 
 /// Builds the Discord Gateway `op: 2 IDENTIFY` payload for a spoofed platform.
 Map<String, dynamic> buildSpoofIdentifyPayload({
   required String token,
   required SpoofPlatform platform,
   String status = 'online',
+  List<Map<String, dynamic>> activities = const [],
 }) {
   return {
     'op': 2,
     'd': {
       'token': token,
-      'capabilities': 4093,
+      'capabilities': 0,
       'properties': Map<String, String>.from(platform.properties),
       'compress': false,
       'presence': {
         'status': status,
         'since': 0,
-        'activities': <dynamic>[],
+        'activities': activities,
         'afk': false,
       },
       'client_state': {
         'guild_versions': <String, dynamic>{},
-        'highest_last_message_id': '0',
-        'read_state_version': 0,
-        'user_guild_settings_version': -1,
-        'user_settings_version': -1,
-        'private_channels_version': '0',
-        'api_code_version': 0,
       },
     },
   };
@@ -190,6 +187,7 @@ class _SpoofSession {
     required this.token,
     required this.status,
     required this.wsFactory,
+    required this.getActivities,
     required this.onUpdate,
     required this.onSessionsReplace,
     required this.onAuthRejected,
@@ -199,6 +197,7 @@ class _SpoofSession {
   String token;
   String status;
   final SpoofWebSocketFactory wsFactory;
+  final List<Map<String, dynamic>> Function() getActivities;
   final void Function(SpoofPlatform, SpoofConnectionState, {String? username})
   onUpdate;
   final void Function(List<String> clients) onSessionsReplace;
@@ -208,14 +207,23 @@ class _SpoofSession {
   StreamSubscription<dynamic>? _sub;
   Timer? _heartbeat;
   Timer? _reconnectTimer;
+  Timer? _startDelayTimer;
   int? _seq;
   bool _acked = true;
   bool _ready = false;
   bool _closed = false;
 
-  void start() {
+  void start({Duration delay = Duration.zero}) {
     _closed = false;
-    _open();
+    _startDelayTimer?.cancel();
+    if (delay <= Duration.zero) {
+      _open();
+    } else {
+      onUpdate(platform, SpoofConnectionState.connecting);
+      _startDelayTimer = Timer(delay, () {
+        if (!_closed) _open();
+      });
+    }
   }
 
   void _open() {
@@ -224,7 +232,12 @@ class _SpoofSession {
     _ready = false;
     onUpdate(platform, SpoofConnectionState.connecting);
     try {
-      _ch = wsFactory(Uri.parse(DiscordConfig.gatewayUrl));
+      final ua =
+          platform.properties['browser_user_agent'] ?? DiscordConfig.userAgent;
+      _ch = wsFactory(
+        Uri.parse(DiscordConfig.gatewayUrl),
+        headers: {'User-Agent': ua},
+      );
       _sub = _ch!.stream.listen(
         _onMessage,
         onDone: _onDone,
@@ -242,11 +255,26 @@ class _SpoofSession {
     }
   }
 
+  void _extractSessions(dynamic rawList) {
+    if (rawList is! List) return;
+    final clients = <String>[];
+    for (final item in rawList) {
+      if (item is Map) {
+        final info = item['client_info'];
+        if (info is Map && info['client'] != null) {
+          clients.add('${info['client']}');
+        }
+      }
+    }
+    onSessionsReplace(clients);
+  }
+
   void _onMessage(dynamic raw) {
     if (_closed) return;
     Map<String, dynamic> msg;
     try {
-      msg = jsonDecode(raw as String) as Map<String, dynamic>;
+      final text = raw is String ? raw : utf8.decode(raw as List<int>);
+      msg = jsonDecode(text) as Map<String, dynamic>;
     } catch (_) {
       return;
     }
@@ -261,6 +289,7 @@ class _SpoofSession {
             token: token,
             platform: platform,
             status: status,
+            activities: getActivities(),
           ),
         );
       case 11: // HEARTBEAT ACK
@@ -270,49 +299,37 @@ class _SpoofSession {
       case 7: // RECONNECT
         _open();
       case 9: // INVALID SESSION
-        onUpdate(platform, SpoofConnectionState.authFailed);
-        onAuthRejected(platform);
+        Future<void>.delayed(const Duration(seconds: 2), () {
+          if (!_closed) _open();
+        });
       case 0: // DISPATCH
         final t = msg['t'] as String?;
         if (t == 'READY') {
           _ready = true;
-          final user = (msg['d'] as Map?)?['user'] as Map?;
+          final d = msg['d'] as Map?;
+          final user = d?['user'] as Map?;
           final name = (user?['username'] ?? user?['global_name'])?.toString();
           onUpdate(platform, SpoofConnectionState.ready, username: name);
-          _sendStatus(status);
+          _extractSessions(d?['sessions']);
         } else if (t == 'SESSIONS_REPLACE') {
-          final list = msg['d'];
-          if (list is List) {
-            final clients = <String>[];
-            for (final item in list) {
-              if (item is Map) {
-                final info = item['client_info'];
-                if (info is Map && info['client'] != null) {
-                  clients.add('${info['client']}');
-                }
-              }
-            }
-            onSessionsReplace(clients);
-          }
+          _extractSessions(msg['d']);
         }
     }
   }
 
-  void updateStatus(String nextStatus) {
+  void updatePresence(String nextStatus) {
     status = nextStatus;
-    if (_ready) _sendStatus(nextStatus);
-  }
-
-  void _sendStatus(String value) {
-    _send({
-      'op': 3,
-      'd': {
-        'since': null,
-        'activities': <dynamic>[],
-        'status': value,
-        'afk': false,
-      },
-    });
+    if (_ready) {
+      _send({
+        'op': 3,
+        'd': {
+          'since': 0,
+          'activities': getActivities(),
+          'status': nextStatus,
+          'afk': false,
+        },
+      });
+    }
   }
 
   void _startHeartbeat(int intervalMs) {
@@ -343,7 +360,6 @@ class _SpoofSession {
   void _onDone() {
     final code = _ch?.closeCode;
     if (code == 4004) {
-      // Authentication failed — do not loop reconnects on a bad token.
       _cleanupSocket();
       _closed = true;
       onUpdate(platform, SpoofConnectionState.authFailed);
@@ -363,6 +379,8 @@ class _SpoofSession {
   }
 
   void _cleanupSocket() {
+    _startDelayTimer?.cancel();
+    _startDelayTimer = null;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
     _heartbeat?.cancel();
@@ -391,10 +409,21 @@ class DiscordPlatformSpoofer extends ChangeNotifier {
     Future<String?> Function()? readToken,
     Future<void> Function(String token)? writeToken,
     Future<void> Function()? clearToken,
-  }) : _wsFactory = webSocketFactory ?? WebSocketChannel.connect,
+    List<Map<String, dynamic>> Function()? getActivities,
+    Duration staggerDelay = const Duration(milliseconds: 500),
+  }) : _wsFactory = webSocketFactory ?? _defaultConnect,
        _readToken = readToken ?? DiscordTokenStore.read,
        _writeToken = writeToken ?? DiscordTokenStore.write,
-       _clearToken = clearToken ?? DiscordTokenStore.clear;
+       _clearToken = clearToken ?? DiscordTokenStore.clear,
+       _getActivities = getActivities ?? (() => const []),
+       _staggerDelay = staggerDelay;
+
+  static WebSocketChannel _defaultConnect(
+    Uri uri, {
+    Map<String, dynamic>? headers,
+  }) {
+    return IOWebSocketChannel.connect(uri, headers: headers);
+  }
 
   static const String boxName = 'discord';
   static const String _enabledKey = 'spooferEnabled';
@@ -403,7 +432,9 @@ class DiscordPlatformSpoofer extends ChangeNotifier {
   final SpoofWebSocketFactory _wsFactory;
   final Future<String?> Function() _readToken;
   final Future<void> Function(String token) _writeToken;
-  final Future<void> Function() _clearToken;
+  final Future<void> Function()? _clearToken;
+  List<Map<String, dynamic>> Function() _getActivities;
+  final Duration _staggerDelay;
 
   final Map<SpoofPlatform, _SpoofSession> _sessions = {};
   final Map<SpoofPlatform, SpoofConnectionState> _states = {
@@ -436,6 +467,10 @@ class DiscordPlatformSpoofer extends ChangeNotifier {
   List<String> get activeSessionClients =>
       List<String>.unmodifiable(_activeSessionClients);
 
+  void attachActivitiesProvider(List<Map<String, dynamic>> Function() fn) {
+    _getActivities = fn;
+  }
+
   SpoofConnectionState stateFor(SpoofPlatform p) =>
       _states[p] ?? SpoofConnectionState.disconnected;
 
@@ -453,11 +488,10 @@ class DiscordPlatformSpoofer extends ChangeNotifier {
       _enabled = box.get(_enabledKey, defaultValue: false) as bool;
       final saved = box.get(_platformsKey);
       if (saved is List) {
-        final parsed = saved
+        _selectedPlatforms = saved
             .map((e) => SpoofPlatform.fromKey('$e'))
             .whereType<SpoofPlatform>()
             .toSet();
-        _selectedPlatforms = parsed;
       }
     }
     try {
@@ -489,7 +523,7 @@ class DiscordPlatformSpoofer extends ChangeNotifier {
     _spoofedUsername = null;
     _lastError = null;
     _activeSessionClients = const [];
-    await _clearToken();
+    await _clearToken?.call();
     await _stopAll();
     notifyListeners();
   }
@@ -524,12 +558,14 @@ class DiscordPlatformSpoofer extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> syncOnlineStatus(String status) async {
+  Future<void> syncPresence(String status) async {
     _status = status;
     for (final s in _sessions.values) {
-      s.updateStatus(status);
+      s.updatePresence(status);
     }
   }
+
+  Future<void> syncOnlineStatus(String status) => syncPresence(status);
 
   Future<void> setIncognito(bool incognito) async {
     if (_incognito == incognito) return;
@@ -574,7 +610,6 @@ class DiscordPlatformSpoofer extends ChangeNotifier {
       await _stopAll();
     }
 
-    // Close sessions no longer selected.
     final toRemove = _sessions.keys
         .where((p) => !_selectedPlatforms.contains(p))
         .toList();
@@ -582,7 +617,7 @@ class DiscordPlatformSpoofer extends ChangeNotifier {
       await _sessions.remove(p)?.close();
     }
 
-    // Start sessions newly selected.
+    var idx = 0;
     for (final p in _selectedPlatforms) {
       if (_sessions.containsKey(p)) continue;
       final session = _SpoofSession(
@@ -590,12 +625,14 @@ class DiscordPlatformSpoofer extends ChangeNotifier {
         token: token,
         status: _status,
         wsFactory: _wsFactory,
+        getActivities: _getActivities,
         onUpdate: _onSessionUpdate,
         onSessionsReplace: _onSessionsReplace,
         onAuthRejected: _onAuthRejected,
       );
       _sessions[p] = session;
-      session.start();
+      session.start(delay: _staggerDelay * idx);
+      idx++;
     }
   }
 

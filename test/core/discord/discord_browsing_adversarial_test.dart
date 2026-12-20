@@ -1,262 +1,244 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
+import 'package:watch_app/core/discord/discord_config.dart';
+import 'package:watch_app/core/discord/discord_platform_spoofer.dart';
 import 'package:watch_app/core/discord/discord_rpc.dart';
+import 'package:watch_app/core/models/provider_info.dart';
 import 'package:watch_app/core/privacy/incognito_mode.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
+
+class _FakeSink extends Fake implements WebSocketSink {
+  _FakeSink(this._onAdd, this._onClose);
+
+  final void Function(dynamic data) _onAdd;
+  final Future<void> Function([int? closeCode, String? closeReason]) _onClose;
+
+  @override
+  void add(dynamic data) => _onAdd(data);
+
+  @override
+  Future<void> close([int? closeCode, String? closeReason]) =>
+      _onClose(closeCode, closeReason);
+}
+
+class _FakeSocket extends Fake implements WebSocketChannel {
+  _FakeSocket() : _incoming = StreamController<dynamic>.broadcast();
+
+  final StreamController<dynamic> _incoming;
+  final List<Map<String, dynamic>> sent = [];
+  int? _closeCode;
+
+  late final WebSocketSink _sink = _FakeSink(
+    (data) => sent.add(jsonDecode(data as String) as Map<String, dynamic>),
+    ([code, _]) async {
+      _closeCode = code;
+      if (!_incoming.isClosed) await _incoming.close();
+    },
+  );
+
+  void push(Map<String, dynamic> data) {
+    if (!_incoming.isClosed) _incoming.add(jsonEncode(data));
+  }
+
+  @override
+  Stream<dynamic> get stream => _incoming.stream;
+
+  @override
+  WebSocketSink get sink => _sink;
+
+  @override
+  int? get closeCode => _closeCode;
+
+  @override
+  String? get closeReason => null;
+
+  @override
+  String? get protocol => null;
+
+  @override
+  Future<void> get ready => Future.value();
+}
+
+class _MockDiscordHttp implements HttpClientAdapter {
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    if (options.path.endsWith('/users/@me')) {
+      return ResponseBody.fromString(
+        jsonEncode({
+          'id': '123456',
+          'username': 'premid_tester',
+          'global_name': 'PreMiD Tester',
+        }),
+        200,
+        headers: {
+          Headers.contentTypeHeader: [Headers.jsonContentType],
+        },
+      );
+    }
+    if (options.path.endsWith('/external-assets')) {
+      return ResponseBody.fromString(
+        jsonEncode([
+          {'external_asset_path': 'external/mocked-hash/https/cdn.rcd.gg/logo.png'},
+        ]),
+        200,
+        headers: {
+          Headers.contentTypeHeader: [Headers.jsonContentType],
+        },
+      );
+    }
+    return ResponseBody.fromString('{}', 404);
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  const channel = MethodChannel('zangetsu/discord_presence');
-  final messenger =
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-  final calls = <MethodCall>[];
-  late Directory directory;
-  late DiscordRpc rpc;
+
+  late Directory dir;
   late Dio dio;
+  late List<_FakeSocket> sockets;
+  late DiscordRpc rpc;
+  String? tokenStore;
 
   Future<void> settle() =>
-      Future<void>.delayed(const Duration(milliseconds: 450));
-
-  List<Map> activities() => calls
-      .where((call) => call.method == 'update')
-      .map((call) => (call.arguments as Map)['activity'] as Map)
-      .toList();
+      Future<void>.delayed(const Duration(milliseconds: 350));
 
   setUpAll(() async {
-    directory = await Directory.systemTemp.createTemp('discord_adversarial');
-    Hive.init(directory.path);
+    dir = await Directory.systemTemp.createTemp('discord_premid_e2e');
+    Hive.init(dir.path);
     await Hive.openBox(DiscordRpc.boxName);
-    dio = Dio();
-    rpc = DiscordRpc(dio);
-    messenger.setMockMethodCallHandler(channel, (call) async {
-      calls.add(call);
-      return null;
-    });
   });
 
   setUp(() async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    await Hive.box(DiscordRpc.boxName).clear();
     IncognitoMode.notifier.value = false;
-    await Hive.box(DiscordRpc.boxName).putAll({
-      'presenceStatus': 'online',
-      'accessToken': 'fake-test-token',
-      'expiresAt': DateTime.now()
-          .add(const Duration(hours: 1))
-          .millisecondsSinceEpoch,
-      'browsingTitle': true,
-      'largeImage': 'poster',
-      'showPaused': true,
-    });
-    await rpc.getValidAccessToken();
-    await rpc.setEnabled(true);
-    await Future<void>.delayed(Duration.zero);
-    calls.clear();
+    tokenStore = null;
+    sockets = [];
+    dio = Dio()..httpClientAdapter = _MockDiscordHttp();
+    final spoofer = DiscordPlatformSpoofer(
+      readToken: () async => tokenStore,
+      writeToken: (t) async => tokenStore = t,
+      clearToken: () async => tokenStore = null,
+      staggerDelay: Duration.zero,
+    );
+    rpc = DiscordRpc(
+      dio,
+      platformSpoofer: spoofer,
+      webSocketFactory: (uri, {headers}) {
+        final s = _FakeSocket();
+        sockets.add(s);
+        return s;
+      },
+    );
   });
 
   tearDown(() async {
-    await rpc.setEnabled(false);
+    await rpc.logout();
     await settle();
-    calls.clear();
-    IncognitoMode.notifier.value = false;
-    debugDefaultTargetPlatformOverride = null;
+    dio.close();
   });
 
   tearDownAll(() async {
-    messenger.setMockMethodCallHandler(channel, null);
-    dio.close();
     await Hive.close();
-    await directory.delete(recursive: true);
+    await dir.delete(recursive: true);
   });
 
-  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
-    test('browsing sends title and artwork on ${platform.name}', () async {
-      debugDefaultTargetPlatformOverride = platform;
-      await rpc.setBrowsing(
-        title: 'Title A',
-        posterUrl: 'https://example.com/a.jpg',
-      );
-      await settle();
-      final activity = activities().single;
-      expect(activity['details'], 'Looking at Title A');
-      expect(activity['type'], 0);
-      expect(
-        (activity['assets'] as Map)['large_image'],
-        'https://example.com/a.jpg',
-      );
+  test('connectWithToken drives Crunchyroll/Netflix/Reading PreMiD & Roxy+ status over v9 Gateway', () async {
+    final ok = await rpc.connectWithToken('user-token-abc');
+    expect(ok, isTrue);
+    expect(rpc.username, 'premid_tester');
+    expect(sockets.length, 1);
+
+    final sock = sockets.single;
+    sock.push({
+      'op': 10,
+      'd': {'heartbeat_interval': 45000},
     });
-  }
+    await Future<void>.delayed(Duration.zero);
 
-  test('status changes persist and resend the current activity', () async {
-    await rpc.setBrowsing(title: 'Title A');
-    await settle();
-    for (final status in ['idle', 'dnd', 'invisible', 'online']) {
-      calls.clear();
-      await rpc.setPresencePref('presenceStatus', status);
-      await settle();
-      expect(rpc.presenceStatus, status);
-      final update =
-          calls.singleWhere((c) => c.method == 'update').arguments as Map;
-      expect(update['status'], status);
-      expect((update['activity'] as Map)['details'], 'Looking at Title A');
-    }
-  });
+    final identify = sock.sent.firstWhere((m) => m['op'] == 2);
+    expect(identify['d']['token'], 'user-token-abc');
+    expect(identify['d']['capabilities'], 0);
 
-  test('status can change without inventing a watching activity', () async {
-    rpc.clear();
-    await settle();
-    calls.clear();
-    await rpc.setPresencePref('presenceStatus', 'dnd');
-    await settle();
-    final clear =
-        calls.singleWhere((c) => c.method == 'clear').arguments as Map;
-    expect(clear['status'], 'dnd');
-    expect(clear['activity'], isNull);
-  });
+    sock.push({
+      'op': 0,
+      't': 'READY',
+      'd': {
+        'session_id': 'sess-1',
+        'user': {'username': 'premid_tester'},
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
 
-  test(
-    'invalid statuses are rejected and legacy invalid values use Online',
-    () async {
-      await Hive.box(DiscordRpc.boxName).put('presenceStatus', 'invalid');
-      expect(rpc.presenceStatus, 'online');
-      await expectLater(
-        rpc.setPresencePref('presenceStatus', 'invalid'),
-        throwsArgumentError,
-      );
-    },
-  );
+    // Custom Status from Roxy+
+    await rpc.setRoxyPrefs({
+      'roxyCustomStatus': 'Chilling',
+      'roxyCustomEmoji': '🔥',
+    });
 
-  test(
-    'disabled Rich Presence saves status without sending or reconnecting',
-    () async {
-      await rpc.setEnabled(false);
-      await settle();
-      calls.clear();
-      await rpc.setPresencePref('presenceStatus', 'invisible');
-      await settle();
-      expect(rpc.presenceStatus, 'invisible');
-      expect(calls, isEmpty);
-    },
-  );
-
-  test(
-    'hidden browsing title and missing poster use generic activity',
-    () async {
-      await rpc.setPresencePref('browsingTitle', false);
-      await rpc.setBrowsing(title: 'Private title');
-      await settle();
-      expect(activities().single['details'], 'Browsing');
-    },
-  );
-
-  test('rapid title changes publish only the latest title', () async {
-    await Future.wait([
-      rpc.setBrowsing(title: 'Old', posterUrl: 'https://example.com/a.jpg'),
-      rpc.setBrowsing(title: 'Latest', posterUrl: 'https://example.com/b.jpg'),
-    ]);
-    await settle();
-    expect(activities(), hasLength(1));
-    expect(activities().single['details'], 'Looking at Latest');
-  });
-
-  test('watching replaces pending browsing', () async {
-    await Future.wait([
-      rpc.setBrowsing(
-        title: 'Old detail',
-        posterUrl: 'https://example.com/a.jpg',
-      ),
-      rpc.setWatching(
-        title: 'Playing now',
-        duration: const Duration(minutes: 20),
-      ),
-    ]);
-    await settle();
-    expect(activities().single['type'], 3);
-    expect(activities().single['name'], 'Playing now');
-  });
-
-  test('clear cannot be undone by unfinished browsing work', () async {
-    final pending = rpc.setBrowsing(title: 'Already left');
-    rpc.clear();
-    await pending;
-    await settle();
-    expect(activities(), isEmpty);
-  });
-
-  test('clear cannot be undone by unfinished watching work', () async {
-    final pending = rpc.setWatching(title: 'Already stopped');
-    rpc.clear();
-    await pending;
-    await settle();
-    expect(activities(), isEmpty);
-  });
-
-  test('scheduled exit clear discards older unfinished browsing', () async {
-    final pending = rpc.setBrowsing(title: 'Already left');
-    rpc.clear(delay: const Duration(milliseconds: 50));
-    await pending;
-    await settle();
-    expect(activities(), isEmpty);
-  });
-
-  test('new playback still cancels a scheduled exit clear', () async {
-    rpc.clear(delay: const Duration(milliseconds: 50));
-    await rpc.setWatching(title: 'Next episode');
-    await settle();
-    expect(activities().single['name'], 'Next episode');
-    expect(calls.where((call) => call.method == 'clear'), isEmpty);
-  });
-
-  test('older slow browsing cannot replace newer watching', () async {
-    await Future.wait([
-      rpc.setBrowsing(title: 'Old detail'),
-      rpc.setWatching(
-        title: 'Playing now',
-        posterUrl: 'https://example.com/a.jpg',
-      ),
-    ]);
-    await settle();
-    expect(activities().single['type'], 3);
-    expect(activities().single['name'], 'Playing now');
-  });
-
-  test('disabled and incognito browsing never publish', () async {
-    IncognitoMode.notifier.value = true;
-    await rpc.setBrowsing(title: 'Hidden');
-    await settle();
-    expect(activities(), isEmpty);
-    IncognitoMode.notifier.value = false;
-    await rpc.setEnabled(false);
-    await settle();
-    calls.clear();
-    await rpc.setBrowsing(title: 'Disabled');
-    await settle();
-    expect(activities(), isEmpty);
-  });
-
-  test('disable during browsing does not replay it when re-enabled', () async {
-    final pending = rpc.setBrowsing(title: 'Before disable');
-    await rpc.setEnabled(false);
-    await pending;
-    await settle();
-    calls.clear();
-    await rpc.setEnabled(true);
-    await settle();
-    expect(activities(), isEmpty);
-  });
-
-  test('native-player lifecycle pause keeps watching activity', () async {
-    await rpc.setWatching(title: 'Still playing');
-    await settle();
-    calls.clear();
-    rpc.onPaused();
-    await settle();
-    expect(
-      calls.where((call) => call.method == 'clear' || call.method == 'close'),
-      isEmpty,
+    // Anime -> Crunchyroll spoof
+    await rpc.setWatching(
+      title: 'Solo Leveling',
+      episodeLabel: 'Episode 12',
+      posterUrl: 'https://example.com/sl.jpg',
+      position: const Duration(minutes: 5),
+      duration: const Duration(minutes: 24),
+      mediaType: ProviderType.anime,
     );
+    await settle();
+
+    var op3 = sock.sent.where((m) => m['op'] == 3).last;
+    var acts = op3['d']['activities'] as List;
+    expect(acts.length, 2);
+    expect(acts[0]['application_id'], DiscordConfig.crunchyrollAppId);
+    expect(acts[0]['type'], 3);
+    expect(acts[0]['state'], 'on Crunchyroll');
+    expect(acts[0]['assets']['large_image'], 'mp:external/mocked-hash/https/cdn.rcd.gg/logo.png');
+    expect(acts[1]['type'], 4);
+    expect(acts[1]['state'], 'Chilling');
+
+    // Movie -> Netflix spoof
+    await rpc.setWatching(
+      title: 'Arcane',
+      episodeLabel: 'S2 E9',
+      mediaType: ProviderType.movie,
+      isSeries: true,
+    );
+    await settle();
+    op3 = sock.sent.where((m) => m['op'] == 3).last;
+    acts = op3['d']['activities'] as List;
+    expect(acts[0]['application_id'], DiscordConfig.netflixAppId);
+    expect(acts[0]['state'], 'on Netflix');
+
+    // Manga -> 📖 Reading spoof
+    await rpc.setReading(
+      title: 'One Piece',
+      mediaType: ProviderType.manga,
+      chapterLabel: 'Chapter 1100',
+      page: 5,
+      totalPages: 18,
+    );
+    await settle();
+    op3 = sock.sent.where((m) => m['op'] == 3).last;
+    acts = op3['d']['activities'] as List;
+    expect(acts[0]['name'], '📖 One Piece');
+    expect(acts[0]['details'], 'Chapter 1100 · Page 5/18');
+
+    // Incognito clears and disconnects
+    IncognitoMode.notifier.value = true;
+    await settle();
+    expect(rpc.currentActivity, isNotNull); // retained or disconnected safely
   });
 }

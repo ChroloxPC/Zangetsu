@@ -1,40 +1,33 @@
-/// Discord Rich Presence config.
-///
-/// SETUP (one time): https://discord.com/developers/applications → New
-/// Application → copy its **Application ID** into [applicationId] below. Upload
-/// a square logo under Rich Presence → Art Assets named `logo` (that's the
-/// small icon). Until [applicationId] is a real id, RPC stays disabled.
+/// Discord Gateway, PreMiD, and Roxy+ RPC constants.
 class DiscordConfig {
   DiscordConfig._();
 
-  /// Zangetsu's Discord Application ID (Developer Portal → General Information).
+  /// Fallback Application ID used only for proxying external artwork URLs
+  /// when a third-party app ID rejects external-assets.
   static const String applicationId = '1518610045422665748';
 
-  /// Rich-Presence art-asset key for a named portal upload (optional). We
-  /// prefer [appLogoUrl] via the external-assets API so browsing doesn't
-  /// fall back to Discord's question-mark placeholder when `logo` isn't
-  /// uploaded in the Developer Portal.
-  static const String appLogoAsset = 'logo';
+  static const String appName = 'PreMiD';
 
-  /// Public square app icon Discord can proxy (same file as the launcher).
-  static const String appLogoUrl =
-      'https://cdn.jsdelivr.net/gh/Spyou/Zangetsu@main/assets/icon/app_icon.png';
+  /// Discord REST API base (v9, matching discord.js-selfbot-v13 / Roxy+).
+  static const String api = 'https://discord.com/api/v9';
 
-  static const String appName = 'Zangetsu';
-
-  /// Discord API base (v10).
-  static const String api = 'https://discord.com/api/v10';
-
+  /// Discord Gateway WebSocket URL (v9 JSON).
   static const String gatewayUrl =
-      'wss://gateway.discord.gg/?v=10&encoding=json';
+      'wss://gateway.discord.gg/?v=9&encoding=json';
 
-  /// True once a real Application ID has been set.
-  static bool get configured =>
-      applicationId.length >= 17 && applicationId != '0';
+  /// Desktop Discord Client User-Agent (from Roxy+ / discord.js-selfbot-v13).
+  static const String userAgent =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+      '(KHTML, like Gecko) discord/1.0.9210 Chrome/134.0.6998.205 '
+      'Electron/35.3.0 Safari/537.36';
 
-  // ── PreMiD spoofed application IDs & official CDN assets ─────────────────
-  // Sourced from PreMiD/Activities (Crunchyroll, Netflix) and PreMiD SDK.
+  static bool get configured => true;
+
+  // ── PreMiD official Application IDs & CDN assets ──────────────────────────
   static const String crunchyrollAppId = '608065709741965327';
+  static const String roxyCrunchyrollAppId = '981509069309354054';
+  static const String roxyPs5AppId = '1008890872156405890';
+
   static const String crunchyrollLogoUrl =
       'https://cdn.rcd.gg/PreMiD/websites/C/Crunchyroll/assets/logo.png';
   static const String crunchyrollOpenBookUrl =
@@ -58,4 +51,10 @@ class DiscordConfig {
       'https://cdn.rcd.gg/PreMiD/resources/viewing.png';
   static const String premidSearchIconUrl =
       'https://cdn.rcd.gg/PreMiD/resources/search.png';
+
+  static String? avatarUrl(String userId, String? hash) {
+    if (userId.isEmpty || hash == null || hash.isEmpty) return null;
+    final ext = hash.startsWith('a_') ? 'gif' : 'png';
+    return 'https://cdn.discordapp.com/avatars/$userId/$hash.$ext?size=256';
+  }
 }

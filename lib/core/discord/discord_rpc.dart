@@ -1,40 +1,42 @@
 import 'dart:async';
-import 'dart:math';
 
-import 'package:app_links/app_links.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
-import 'package:url_launcher/url_launcher.dart';
-import 'package:watch_app/core/hive/safe_box.dart';
 import 'package:hive/hive.dart';
+import 'package:watch_app/core/hive/safe_box.dart';
 
 import '../models/provider_info.dart';
-import '../platform/apple_tv.dart';
 import '../privacy/incognito_mode.dart';
-import 'discord_auth.dart';
 import 'discord_config.dart';
 import 'discord_gateway.dart';
 import 'discord_platform_spoofer.dart';
 import 'discord_presence.dart';
-import 'discord_sdk_gateway.dart';
 import 'premid_presence.dart';
+import 'roxy_rpc.dart';
 
-/// Orchestrates Discord Rich Presence: holds the Gateway connection, the opt-in
-/// toggle, and builds the "watching" / "browsing" / "reading" presence
-/// (including optional PreMiD Crunchyroll / Netflix / 📖 Reading spoofs and
-/// multi-platform device spoofing). Stays connected through Android `paused`
-/// (the video player routinely fires that). Clears on player exit, disable,
-/// incognito, or process detach.
+/// Orchestrates PreMiD + Roxy+ Discord Rich Presence and Multi-Platform Device
+/// Spoofing over the Discord User Gateway (`v9`).
 ///
-/// Login is OAuth2 + PKCE in the external browser (same pattern as the MAL
-/// tracker): no client secret, short-lived access token with a stored refresh
-/// token, profile from /users/@me. An optional user token may also be provided
-/// explicitly by the user inside Device Spoofer settings.
-class DiscordRpc {
-  DiscordRpc(this._dio, {DiscordPlatformSpoofer? platformSpoofer})
-    : platformSpoofer = platformSpoofer ?? DiscordPlatformSpoofer();
+/// Replaces Zangetsu's OAuth2/native-SDK RPC completely:
+/// - **Anime** -> PreMiD Crunchyroll spoof
+/// - **Movie / TV** -> PreMiD Netflix spoof
+/// - **Manga / Novel** -> PreMiD `📖` Reading spoof
+/// - **Other RPC features (from Roxy+)** -> Custom RPC (all 5 types, buttons,
+///   progress bar, streaming URL), Game Spoofing (9 presets + PS5 platform),
+///   App/PS5 Spoofing, and Custom Status + Emoji (`type: 4`).
+class DiscordRpc extends ChangeNotifier {
+  DiscordRpc(
+    this._dio, {
+    DiscordPlatformSpoofer? platformSpoofer,
+    DiscordWebSocketFactory? webSocketFactory,
+  }) : platformSpoofer = platformSpoofer ?? DiscordPlatformSpoofer(),
+       _wsFactory = webSocketFactory {
+    this.platformSpoofer.attachActivitiesProvider(_currentSerializedActivities);
+  }
+
   final Dio _dio;
   final DiscordPlatformSpoofer platformSpoofer;
+  final DiscordWebSocketFactory? _wsFactory;
 
   static const String boxName = 'discord';
 
@@ -45,79 +47,65 @@ class DiscordRpc {
   Box get _box => Hive.box(boxName);
   Box? get _maybeBox => Hive.isBoxOpen(boxName) ? Hive.box(boxName) : null;
 
-  final AppLinks _appLinks = AppLinks();
-  StreamSubscription<Uri>? _linkSub;
-  Completer<bool>? _pendingAuth;
-  bool _handlingRedirect = false;
-
-  /// Last OAuth failure, human-readable for the settings screen to show.
-  /// Null means "no error info" (e.g. the browser never came back).
   String? lastAuthError;
 
   DiscordGateway? _gateway;
-  bool _gatewayUsingUserToken = false;
-  String? _accessToken;
   bool _enabled = false;
   bool _foreground = true;
-  DiscordActivity? _current;
+  DiscordActivity? _mediaActivity;
+  DiscordActivity? _effectiveActivity;
   int _presenceRevision = 0;
   int? _readingSessionStartMs;
   String? _readingSessionKey;
-  final Map<String, String> _assetCache = {}; // "appId|url" -> "mp:..." key
+  int? _roxyGameStartMs;
+  String? _roxySelectedGameKey;
+  final Map<String, String> _assetCache = {}; // "appId|url" -> "mp:..."
   Timer? _clearTimer;
   Timer? _presenceSendTimer;
 
-  /// Android pauses (and sometimes disposes) the player when the native
-  /// surface attaches. Immediate clear would wipe Watching; a short delay
-  /// lets the next [setWatching] cancel it.
   static const Duration playerExitClearDelay = Duration(seconds: 2);
 
   bool get enabled => _enabled;
-  bool get loggedIn => _accessToken != null && _accessToken!.isNotEmpty;
-  bool get _hasUserTokenRpc =>
-      premidConfig.enabled &&
-      premidConfig.useUserTokenForRpc &&
-      platformSpoofer.hasUserToken;
+  bool get loggedIn => platformSpoofer.hasUserToken;
 
-  /// Account profile from /users/@me (username, display name, avatar).
-  String get username => _box.get('username', defaultValue: '') as String;
-  String get displayName => _box.get('displayName', defaultValue: '') as String;
-  String get avatarUrl => _box.get('avatarUrl', defaultValue: '') as String;
+  String get username =>
+      _maybeBox?.get('username', defaultValue: '') as String? ?? '';
+  String get displayName =>
+      _maybeBox?.get('displayName', defaultValue: '') as String? ?? '';
+  String get avatarUrl =>
+      _maybeBox?.get('avatarUrl', defaultValue: '') as String? ?? '';
 
-  /// Opt-in + credentials. Sending is not gated on Android `paused` — the
-  /// player leaves Flutter paused for the whole episode.
-  bool get _allowed =>
-      _enabled &&
-      (loggedIn || _hasUserTokenRpc) &&
-      DiscordConfig.configured &&
-      !IncognitoMode.on;
+  DiscordGatewayState get gatewayState =>
+      _gateway?.state ?? DiscordGatewayState.disconnected;
+  String? get gatewayError => _gateway?.lastError;
+  DiscordActivity? get currentActivity => _effectiveActivity;
 
+  bool get _allowed => _enabled && loggedIn && !IncognitoMode.on;
   bool get _canRun => _allowed;
 
   String get _skipReason {
-    if (!DiscordConfig.configured) return 'app id not configured';
-    if (!loggedIn && !_hasUserTokenRpc) return 'not logged in';
-    if (!_enabled) return 'rich presence toggle off';
+    if (!loggedIn) return 'no user token';
+    if (!_enabled) return 'activity sharing off';
     if (IncognitoMode.on) return 'incognito';
     return 'ok';
   }
 
-  /// Load persisted state + connect if everything's ready. Call at startup.
+  /// Restore persisted token + settings and start Gateway / Spoofer if active.
   Future<void> start() async {
-    _enabled = _box.get('enabled', defaultValue: false) as bool;
-    _accessToken = _box.get('accessToken') as String?;
+    _enabled = _maybeBox?.get('enabled', defaultValue: true) as bool? ?? true;
     await platformSpoofer.init(
       status: presenceStatus,
       incognito: IncognitoMode.on,
     );
-    // Incognito pauses presence: flipping it on drops the connection, off resumes.
     IncognitoMode.notifier.addListener(_onIncognitoChanged);
     debugPrint(
       '[discord] start enabled=$_enabled loggedIn=$loggedIn '
-      'configured=${DiscordConfig.configured} incognito=${IncognitoMode.on} '
-      'foreground=$_foreground → $_skipReason',
+      'incognito=${IncognitoMode.on} foreground=$_foreground → $_skipReason',
     );
-    if (_canRun) unawaited(_connect());
+    if (_canRun) {
+      await _applyIdleOrMedia();
+      unawaited(_connect());
+    }
   }
 
   void _onIncognitoChanged() {
@@ -128,288 +116,94 @@ class DiscordRpc {
     } else {
       unawaited(_disconnect());
     }
+    notifyListeners();
   }
 
   Future<void> setEnabled(bool value) async {
     _enabled = value;
-    await _box.put('enabled', value);
+    await _maybeBox?.put('enabled', value);
     debugPrint('[discord] setEnabled $value');
     if (_canRun) {
+      await _applyIdleOrMedia();
       unawaited(_connect());
     } else {
-      if (!value) _current = null;
+      if (!value) {
+        _mediaActivity = null;
+        _effectiveActivity = null;
+      }
       unawaited(_disconnect());
     }
+    notifyListeners();
   }
 
-  // ── OAuth login ─────────────────────────────────────────────────────────
-  // Browser flow (external application, never a WebView): the
-  // discord-<appId>:/authorize/callback redirect comes back through the
-  // manifest intent-filter into [_onLink], like the tracker OAuth logins.
+  // ── User Token Authentication ────────────────────────────────────────────
 
-  void _ensureLinkListener() {
-    if (_linkSub != null || isAppleTv) return;
-    _linkSub = _appLinks.uriLinkStream.listen(_onLink, onError: (_) {});
-    _appLinks
-        .getInitialLink()
-        .then((u) {
-          if (u != null) _onLink(u);
-        })
-        .catchError((_) {});
-  }
-
-  String _random(int len) {
-    const chars =
-        'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~';
-    final r = Random.secure();
-    return List.generate(len, (_) => chars[r.nextInt(chars.length)]).join();
-  }
-
-  /// Launch that never throws: some resolvers raise instead of returning
-  /// false when nothing handles the URL.
-  Future<bool> _tryLaunch(Uri url, LaunchMode mode) async {
-    try {
-      return await launchUrl(url, mode: mode);
-    } catch (e) {
-      debugPrint('[discord] launch ($mode) threw: $e');
+  /// Validates [rawToken] against Discord's `/users/@me` endpoint, persists it
+  /// in Android Keystore via [DiscordTokenStore], enables Activity Sharing,
+  /// and connects the Gateway + Spoofer.
+  Future<bool> connectWithToken(String rawToken) async {
+    final token = rawToken.trim().replaceAll('"', '');
+    if (token.isEmpty) {
+      lastAuthError = 'Please enter your Discord token.';
+      notifyListeners();
       return false;
     }
-  }
-
-  /// Browser OAuth login. True when the session (tokens + profile) is stored.
-  /// On false, [lastAuthError] says why (redirect mismatch, denied, timeout).
-  Future<bool> connect() async {
-    final active = _pendingAuth;
-    if (active != null) return active.future;
-    final pending = Completer<bool>();
-    _pendingAuth = pending;
     lastAuthError = null;
     try {
-      _ensureLinkListener();
-      final verifier = _random(64);
-      final state = _random(32);
-      await _box.put('codeVerifier', verifier);
-      await _box.put('oauthState', state);
-      final url = DiscordAuth.authorizeUri(
-        applicationId: DiscordConfig.applicationId,
-        state: state,
-        challenge: DiscordAuth.codeChallenge(verifier),
-      );
-      // Discord's Android app handles its action URI, not the web OAuth path.
-      var opened = false;
-      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-        opened = await _tryLaunch(
-          DiscordAuth.nativeAuthorizeUri(url),
-          LaunchMode.externalApplication,
-        ).timeout(const Duration(seconds: 10), onTimeout: () => false);
-      }
-      opened =
-          opened ||
-          await _tryLaunch(
-            url,
-            LaunchMode.externalApplication,
-          ).timeout(const Duration(seconds: 10), onTimeout: () => false);
-      if (!opened) {
-        lastAuthError = 'Could not open Discord or the browser.';
-        return false;
-      }
-      // The redirect can arrive before launchUrl finishes; retain this future.
-      return await pending.future.timeout(const Duration(minutes: 3));
-    } on TimeoutException {
-      lastAuthError = 'Discord login timed out. Please try connecting again.';
-      return false;
-    } catch (_) {
-      lastAuthError ??= 'Could not start Discord login. Please try again.';
-      return false;
-    } finally {
-      if (identical(_pendingAuth, pending)) {
-        await _box.delete('codeVerifier');
-        await _box.delete('oauthState');
-        _pendingAuth = null;
-      }
-      if (!pending.isCompleted) pending.complete(false);
-    }
-  }
-
-  void _onLink(Uri uri) {
-    if (!DiscordAuth.isCallback(uri, DiscordConfig.applicationId)) return;
-    unawaited(_handleRedirect(uri));
-  }
-
-  Future<void> _handleRedirect(Uri uri) async {
-    // Ignore unrelated/stale links without cancelling the current login.
-    final state = uri.queryParameters['state'];
-    final saved = _box.get('oauthState') as String?;
-    if (_handlingRedirect || state == null || saved == null || state != saved) {
-      return;
-    }
-    _handlingRedirect = true;
-    final pending = _pendingAuth;
-    var ok = false;
-    try {
-      final error = uri.queryParameters['error'];
-      if (error != null) {
-        throw StateError(uri.queryParameters['error_description'] ?? error);
-      }
-      final code = uri.queryParameters['code'];
-      if (code == null || code.isEmpty) {
-        throw StateError('No authorization code received.');
-      }
-      final verifier = _box.get('codeVerifier') as String?;
-      if (verifier == null || verifier.isEmpty) {
-        throw StateError('Login expired. Please try again.');
-      }
-      ok = await _exchangeCode(code, verifier);
-      if (!ok) {
-        lastAuthError ??= 'Discord could not complete login. Please try again.';
-      }
-    } catch (e) {
-      lastAuthError = '$e'.replaceFirst('Bad state: ', '');
-    } finally {
-      _handlingRedirect = false;
-      if (pending != null && !pending.isCompleted) pending.complete(ok);
-    }
-  }
-
-  Future<bool> _exchangeCode(String code, String verifier) async {
-    try {
-      final res = await _dio.post<dynamic>(
-        DiscordAuth.tokenEndpoint,
-        data: {
-          'client_id': DiscordConfig.applicationId,
-          'grant_type': 'authorization_code',
-          'code': code,
-          'redirect_uri': DiscordAuth.redirectUri(DiscordConfig.applicationId),
-          'code_verifier': verifier,
-        },
+      final res = await _dio.get<dynamic>(
+        '${DiscordConfig.api}/users/@me',
         options: Options(
-          contentType: Headers.formUrlEncodedContentType,
+          headers: {
+            'Authorization': token,
+            'User-Agent': DiscordConfig.userAgent,
+          },
           validateStatus: (s) => s != null && s < 500,
         ),
       );
-      final d = res.data;
-      if (d is! Map || d['access_token'] == null) {
-        final error = d is Map ? d['error'] : null;
-        lastAuthError = error == 'invalid_client'
-            ? 'Discord app setup is incomplete. Enable Public Client in its OAuth2 settings.'
-            : 'Discord could not complete login (HTTP ${res.statusCode}${error == null ? '' : ': $error'}).';
+      if (res.statusCode != 200 || res.data is! Map) {
+        final msg = res.data is Map ? res.data['message'] : null;
+        lastAuthError =
+            'Discord rejected the token (HTTP ${res.statusCode}${msg == null ? '' : ': $msg'}).';
+        notifyListeners();
         return false;
       }
-      await _storeSession(d);
-      await _fetchAccount();
-      _accessToken = _box.get('accessToken') as String?;
-      debugPrint('[discord] oauth login stored');
-      if (_canRun) unawaited(_connect());
+      final d = res.data as Map;
+      final id = '${d['id'] ?? ''}';
+      final uname = '${d['username'] ?? ''}';
+      final disp = '${d['global_name'] ?? d['username'] ?? ''}';
+      final avatar = DiscordConfig.avatarUrl(id, d['avatar'] as String?) ?? '';
+
+      await _maybeBox?.put('username', uname);
+      await _maybeBox?.put('displayName', disp);
+      await _maybeBox?.put('avatarUrl', avatar);
+      await platformSpoofer.setUserToken(token);
+      await setEnabled(true);
+      await _disconnect();
+      if (_canRun) {
+        await _applyIdleOrMedia();
+        unawaited(_connect());
+      }
+      notifyListeners();
       return true;
     } catch (e) {
-      debugPrint('[discord] code exchange failed: $e');
+      lastAuthError = 'Could not verify Discord token: $e';
+      notifyListeners();
       return false;
     }
   }
 
-  Future<void> _storeSession(Map<dynamic, dynamic> d) async {
-    await _box.put('accessToken', '${d['access_token']}');
-    final refresh = d['refresh_token'];
-    if (refresh != null && '$refresh'.isNotEmpty) {
-      await _box.put('refreshToken', '$refresh');
-    }
-    final expiresIn = (d['expires_in'] as num?)?.toInt() ?? 0;
-    await _box.put(
-      'expiresAt',
-      expiresIn > 0
-          ? DateTime.now().millisecondsSinceEpoch + expiresIn * 1000
-          : 0,
-    );
-  }
-
-  /// A valid access token, refreshing first when it expires within 60s. This
-  /// is what makes login survive: Discord access tokens live ~7 days, and the
-  /// user never sees a re-login unless the refresh token itself dies.
-  Future<String?> getValidAccessToken() async {
-    var token = _accessToken ?? _box.get('accessToken') as String?;
-    if (token == null || token.isEmpty) return null;
-    final exp = (_box.get('expiresAt') as int?) ?? 0;
-    if (exp == 0 || DateTime.now().millisecondsSinceEpoch < exp - 60000) {
-      _accessToken = token;
-      return token;
-    }
-    return _refreshNow();
-  }
-
-  /// Force a refresh (gateway invalid-session, or expiry). Null when the
-  /// session is dead — the caller logs out and the settings show login again.
-  Future<String?> _refreshNow() async {
-    final refresh = _box.get('refreshToken') as String?;
-    if (refresh == null || refresh.isEmpty) return null;
-    try {
-      final res = await _dio.post<dynamic>(
-        DiscordAuth.tokenEndpoint,
-        data: {
-          'client_id': DiscordConfig.applicationId,
-          'grant_type': 'refresh_token',
-          'refresh_token': refresh,
-        },
-        options: Options(
-          contentType: Headers.formUrlEncodedContentType,
-          validateStatus: (s) => s != null && s < 500,
-        ),
-      );
-      final d = res.data;
-      if (d is! Map || d['access_token'] == null) return null;
-      await _storeSession(d);
-      _accessToken = _box.get('accessToken') as String?;
-      debugPrint('[discord] token refreshed');
-      return _accessToken;
-    } catch (e) {
-      debugPrint('[discord] refresh failed: $e');
-      return null;
-    }
-  }
-
-  Future<void> _fetchAccount() async {
-    final token = _box.get('accessToken') as String?;
-    if (token == null || token.isEmpty) return;
-    try {
-      final res = await _dio.get<dynamic>(
-        DiscordAuth.meEndpoint,
-        options: Options(
-          headers: {'Authorization': 'Bearer $token'},
-          validateStatus: (s) => s != null && s < 500,
-        ),
-      );
-      final d = res.data;
-      if (d is! Map) return;
-      final id = '${d['id'] ?? ''}';
-      final username = '${d['username'] ?? ''}';
-      final display = '${d['global_name'] ?? d['username'] ?? ''}';
-      await _box.put('username', username);
-      await _box.put('displayName', display);
-      await _box.put(
-        'avatarUrl',
-        DiscordAuth.avatarUrl(id, d['avatar'] as String?) ?? '',
-      );
-    } catch (e) {
-      debugPrint('[discord] profile fetch failed: $e');
-    }
-  }
-
-  /// Log out: drop the session + tokens and disconnect. The account is
-  /// untouched — reconnecting is one browser tap.
+  /// Signs out: clears the stored token, stops Gateway & Device Spoofer.
   Future<void> logout() async {
     await setEnabled(false);
-    for (final k in const [
-      'accessToken',
-      'refreshToken',
-      'expiresAt',
-      'username',
-      'displayName',
-      'avatarUrl',
-    ]) {
-      await _box.delete(k);
+    await platformSpoofer.clearUserToken();
+    for (final k in const ['username', 'displayName', 'avatarUrl']) {
+      await _maybeBox?.delete(k);
     }
-    _accessToken = null;
-    _current = null;
-    debugPrint('[discord] logged out');
+    _mediaActivity = null;
+    _effectiveActivity = null;
+    lastAuthError = null;
+    await _disconnect();
+    notifyListeners();
   }
 
   // ── Lifecycle ─────────────────────────────────────────────────────────────
@@ -420,13 +214,10 @@ class DiscordRpc {
     unawaited(platformSpoofer.setSuspended(false));
   }
 
-  /// Flutter `paused` — keep the gateway. Native video surfaces trigger this
-  /// for the entire playback session; clearing here made Watching vanish.
   void onPaused() {
     debugPrint('[discord] lifecycle paused — keeping gateway + presence');
   }
 
-  /// Process is going away — flush an empty activity so the profile drops.
   void onDetached() {
     _foreground = false;
     debugPrint('[discord] detached — clearing presence + disconnect');
@@ -434,35 +225,25 @@ class DiscordRpc {
     unawaited(platformSpoofer.setSuspended(true));
   }
 
-  // ── Presence ──────────────────────────────────────────────────────────────
-  // Defaults keep the existing watching and browsing text.
-
-  String get nameSrc => _box.get('nameSrc', defaultValue: 'title') as String;
-  String get detailsSrc =>
-      _box.get('detailsSrc', defaultValue: 'episode') as String;
-  String get stateSrc => _box.get('stateSrc', defaultValue: 'app') as String;
+  // ── Shared & PreMiD & Roxy+ Preferences ───────────────────────────────────
   static const presenceStatuses = {'online', 'idle', 'dnd', 'invisible'};
 
   String get presenceStatus {
-    final value = _box.get('presenceStatus', defaultValue: 'online');
+    final value = _maybeBox?.get('presenceStatus', defaultValue: 'online');
     return presenceStatuses.contains(value) ? value as String : 'online';
   }
 
-  String get largeImageSrc =>
-      _box.get('largeImage', defaultValue: 'poster') as String;
-  String get smallImageSrc =>
-      _box.get('smallImage', defaultValue: 'logo') as String;
   bool get showPresenceButton =>
-      _box.get('showButton', defaultValue: true) as bool;
+      _maybeBox?.get('showButton', defaultValue: true) as bool? ?? true;
   String get presenceButtonLabel =>
-      _box.get('buttonLabel', defaultValue: '') as String;
-  bool get showWhenPaused => _box.get('showPaused', defaultValue: true) as bool;
+      _maybeBox?.get('buttonLabel', defaultValue: '') as String? ?? '';
+  bool get showWhenPaused =>
+      _maybeBox?.get('showPaused', defaultValue: true) as bool? ?? true;
   bool get browsingShowsTitle =>
-      _box.get('browsingTitle', defaultValue: true) as bool;
+      _maybeBox?.get('browsingTitle', defaultValue: true) as bool? ?? true;
 
-  // ── PreMiD settings ───────────────────────────────────────────────────────
   bool get premidEnabled =>
-      _maybeBox?.get('premidEnabled', defaultValue: false) as bool? ?? false;
+      _maybeBox?.get('premidEnabled', defaultValue: true) as bool? ?? true;
 
   PreMiDConfig get premidConfig {
     final b = _maybeBox;
@@ -502,8 +283,62 @@ class DiscordRpc {
           0,
       showButton: showPresenceButton,
       buttonLabel: presenceButtonLabel,
-      useUserTokenForRpc:
-          b?.get('premidUseUserToken', defaultValue: true) as bool? ?? true,
+    );
+  }
+
+  RoxyRpcConfig get roxyConfig {
+    final b = _maybeBox;
+    final selectedGameKey =
+        b?.get('roxySelectedGame', defaultValue: 'minecraft') as String? ??
+        'minecraft';
+    return RoxyRpcConfig(
+      customRpcEnabled:
+          b?.get('roxyCustomRpcEnabled', defaultValue: false) as bool? ?? false,
+      overrideMediaPresence:
+          b?.get('roxyOverrideMedia', defaultValue: false) as bool? ?? false,
+      type: RoxyActivityType.fromKey(
+        b?.get('roxyType', defaultValue: 'PLAYING') as String? ?? 'PLAYING',
+      ),
+      name: b?.get('roxyName', defaultValue: 'PreMiD') as String? ?? 'PreMiD',
+      applicationId:
+          b?.get('roxyAppId', defaultValue: '') as String? ?? '',
+      details: b?.get('roxyDetails', defaultValue: '') as String? ?? '',
+      state: b?.get('roxyState', defaultValue: '') as String? ?? '',
+      streamUrl:
+          b?.get('roxyStreamUrl', defaultValue: 'https://twitch.tv/discord')
+              as String? ??
+          'https://twitch.tv/discord',
+      largeImage:
+          b?.get('roxyLargeImage', defaultValue: '') as String? ?? '',
+      largeText: b?.get('roxyLargeText', defaultValue: '') as String? ?? '',
+      smallImage:
+          b?.get('roxySmallImage', defaultValue: '') as String? ?? '',
+      smallText: b?.get('roxySmallText', defaultValue: '') as String? ?? '',
+      enableProgressBar:
+          b?.get('roxyProgressBar', defaultValue: false) as bool? ?? false,
+      startTimestampMs:
+          (b?.get('roxyStartMs', defaultValue: 0) as num?)?.toInt() ?? 0,
+      endTimestampMs:
+          (b?.get('roxyEndMs', defaultValue: 0) as num?)?.toInt() ?? 0,
+      button1Text:
+          b?.get('roxyBtn1Text', defaultValue: '') as String? ?? '',
+      button1Url: b?.get('roxyBtn1Url', defaultValue: '') as String? ?? '',
+      button2Text:
+          b?.get('roxyBtn2Text', defaultValue: '') as String? ?? '',
+      button2Url: b?.get('roxyBtn2Url', defaultValue: '') as String? ?? '',
+      spoofEnabled:
+          b?.get('roxySpoofEnabled', defaultValue: false) as bool? ?? false,
+      spoofType: RoxyAppSpoof.fromKey(
+        b?.get('roxySpoofType', defaultValue: 'none') as String? ?? 'none',
+      ),
+      gameSpoofing:
+          b?.get('roxyGameSpoofing', defaultValue: false) as bool? ?? false,
+      selectedGame:
+          RoxySpoofGame.fromKey(selectedGameKey) ?? RoxySpoofGame.minecraft,
+      customStatus:
+          b?.get('roxyCustomStatus', defaultValue: '') as String? ?? '',
+      customEmoji:
+          b?.get('roxyCustomEmoji', defaultValue: '') as String? ?? '',
     );
   }
 
@@ -511,38 +346,37 @@ class DiscordRpc {
     if (key == 'presenceStatus' && !presenceStatuses.contains(value)) {
       throw ArgumentError.value(value, key, 'Unknown Discord status');
     }
-    await _box.put(key, value);
+    await _maybeBox?.put(key, value);
     if (key == 'presenceStatus') {
-      unawaited(platformSpoofer.syncOnlineStatus(value as String));
       if (_canRun) _queuePresenceSend();
     }
+    notifyListeners();
   }
 
   Future<void> setPreMiDPref(String key, Object value) async {
-    final wasUserTokenRpc = _gatewayUsingUserToken;
-    await _box.put(key, value);
-    if (key == 'premidEnabled' || key == 'premidUseUserToken') {
-      final wantUserTokenRpc = _hasUserTokenRpc;
-      if (_canRun &&
-          (_gateway == null || wasUserTokenRpc != wantUserTokenRpc)) {
-        await _disconnect();
-        await _connect();
-      } else if (!_canRun && _gateway != null) {
-        await _disconnect();
-      }
+    await _maybeBox?.put(key, value);
+    if (_canRun) {
+      await _applyIdleOrMedia();
+      _queuePresenceSend();
     }
+    notifyListeners();
   }
 
-  Future<void> refreshTransport() async {
-    if (!_canRun) {
-      await _disconnect();
-      return;
-    }
-    if (_gateway == null || _gatewayUsingUserToken != _hasUserTokenRpc) {
-      await _disconnect();
-      await _connect();
-    }
+  Future<void> setRoxyPref(String key, Object value) async {
+    await _maybeBox?.put(key, value);
+    await _applyIdleOrMedia();
+    if (_canRun) _queuePresenceSend();
+    notifyListeners();
   }
+
+  Future<void> setRoxyPrefs(Map<String, Object> entries) async {
+    await _maybeBox?.putAll(entries);
+    await _applyIdleOrMedia();
+    if (_canRun) _queuePresenceSend();
+    notifyListeners();
+  }
+
+  // ── Media Activity Entrypoints (PreMiD + Roxy+ Override) ─────────────────
 
   Future<void> setWatching({
     required String title,
@@ -551,15 +385,11 @@ class DiscordRpc {
     Duration position = Duration.zero,
     Duration duration = Duration.zero,
     bool playing = true,
-    // https open link for the "Open in Zangetsu" button (ShareLink.watchUrl).
-    // Null omits the button — same payload as before.
     String? openUrl,
     ProviderType? mediaType,
     bool isSeries = false,
   }) async {
-    if (!_allowed) {
-      return;
-    }
+    if (!_allowed) return;
     if (!playing && !showWhenPaused) {
       clear();
       return;
@@ -587,63 +417,34 @@ class DiscordRpc {
       return;
     }
 
-    _cancelScheduledClear();
-    final revision = ++_presenceRevision;
-    final ts = discordPlaybackTimestamps(
+    // Even when a specific spoof profile is toggled off, fall back to PreMiD
+    // generic watching (never Zangetsu's old RPC).
+    final fallbackSpec = buildPreMiDWatchingSpec(
+      PreMiDConfig(
+        enabled: true,
+        titleAsPresence: cfg.titleAsPresence,
+        privacyMode: cfg.privacyMode,
+        showCover: cfg.showCover,
+        showTimestamps: cfg.showTimestamps,
+        showSmallImages: cfg.showSmallImages,
+        showWhenPaused: cfg.showWhenPaused,
+        showButton: cfg.showButton,
+        buttonLabel: cfg.buttonLabel,
+        statusDisplayType: cfg.statusDisplayType,
+      ),
+      kind: kind == PreMiDMediaKind.unknown ? PreMiDMediaKind.anime : kind,
+      title: title,
+      episodeLabel: episodeLabel,
+      posterUrl: posterUrl,
       position: position,
       duration: duration,
       playing: playing,
+      openUrl: openUrl,
     );
-    final large = await _resolveLarge(posterUrl);
-    final logo = await _appLogoKey();
-    if (revision != _presenceRevision || !_allowed) return;
-    final details = (episodeLabel == null && detailsSrc == 'episode')
-        ? null
-        : discordSourceLine(
-            detailsSrc,
-            title: title,
-            episode: episodeLabel,
-            appText: DiscordConfig.appName,
-          );
-    var buttonLabel = presenceButtonLabel;
-    if (buttonLabel.isEmpty) buttonLabel = 'Open in Zangetsu';
-    _current = DiscordActivity(
-      name: discordSourceLine(
-        nameSrc,
-        title: title,
-        episode: episodeLabel,
-        appText: DiscordConfig.appName,
-      ),
-      type: 3, // Watching
-      details: details,
-      state: discordSourceLine(
-        stateSrc,
-        title: title,
-        episode: episodeLabel,
-        appText: 'on ${DiscordConfig.appName}',
-      ),
-      largeImage: large,
-      largeText: title,
-      smallImage: smallImageSrc == 'logo' && large != null ? logo : null,
-      smallText: 'Watching on ${DiscordConfig.appName}',
-      startMs: ts.startMs,
-      endMs: ts.endMs,
-      buttons: showPresenceButton && openUrl != null
-          ? [(label: buttonLabel, url: openUrl)]
-          : const [],
-    );
-    debugPrint(
-      '[discord] setWatching "$title" ${episodeLabel ?? ''} '
-      'playing=$playing pos=${position.inSeconds}s dur=${duration.inSeconds}s '
-      'bar=${ts.startMs != null && ts.endMs != null}'
-      '${duration <= Duration.zero ? " (end=null until duration known)" : ""} '
-      'openUrl=${openUrl != null} '
-      'gateway=${_gateway != null} readySend=$_canRun',
-    );
-    if (_canRun) {
-      _queuePresenceSend();
+    if (fallbackSpec != null) {
+      await _applyPreMiDSpec(fallbackSpec, logTag: 'setWatching');
     } else {
-      debugPrint('[discord] setWatching held, not sent ($_skipReason)');
+      clear();
     }
   }
 
@@ -663,53 +464,19 @@ class DiscordRpc {
       _readingSessionStartMs = DateTime.now().millisecondsSinceEpoch;
     }
 
-    final kind = PreMiDMediaKind.fromProvider(mediaType);
     final cfg = premidConfig;
-    if (cfg.shouldSpoof(kind)) {
-      final spec = buildPreMiDReadingSpec(
-        cfg,
-        mediaType: mediaType,
-        title: title,
-        chapterLabel: chapterLabel,
-        page: page,
-        totalPages: totalPages,
-        posterUrl: posterUrl,
-        openUrl: openUrl,
-        sessionStartMs: _readingSessionStartMs,
-      );
-      await _applyPreMiDSpec(spec, logTag: 'setReading');
-      return;
-    }
-
-    _cancelScheduledClear();
-    final revision = ++_presenceRevision;
-    final large = await _resolveLarge(posterUrl);
-    final logo = await _appLogoKey();
-    if (revision != _presenceRevision || !_allowed) return;
-    final pageSuffix = (page != null && page > 0)
-        ? (totalPages != null && totalPages > 0
-              ? ' · Page $page/$totalPages'
-              : ' · Page $page')
-        : '';
-    final details = (chapterLabel != null && chapterLabel.isNotEmpty)
-        ? '📖 $chapterLabel$pageSuffix'
-        : '📖 Reading';
-    _current = DiscordActivity(
-      name: title,
-      type: 0,
-      details: details,
-      state: mediaType == ProviderType.novel
-          ? 'Reading Novel on ${DiscordConfig.appName}'
-          : 'Reading Manga on ${DiscordConfig.appName}',
-      largeImage: large,
-      largeText: title,
-      smallImage: smallImageSrc == 'logo' && large != null ? logo : null,
-      smallText: 'Reading on ${DiscordConfig.appName}',
-      startMs: _readingSessionStartMs,
+    final spec = buildPreMiDReadingSpec(
+      cfg,
+      mediaType: mediaType,
+      title: title,
+      chapterLabel: chapterLabel,
+      page: page,
+      totalPages: totalPages,
+      posterUrl: posterUrl,
+      openUrl: openUrl,
+      sessionStartMs: _readingSessionStartMs,
     );
-    if (_canRun) {
-      _queuePresenceSend();
-    }
+    await _applyPreMiDSpec(spec, logTag: 'setReading');
   }
 
   Future<void> setBrowsing({
@@ -724,46 +491,22 @@ class DiscordRpc {
     }
     final kind = PreMiDMediaKind.fromProvider(mediaType, isSeries: isSeries);
     final cfg = premidConfig;
-    if (cfg.shouldSpoof(kind)) {
-      final spec = buildPreMiDBrowsingSpec(
-        cfg,
-        kind: kind,
-        title: title,
-        posterUrl: posterUrl,
-        browsingShowsTitle: browsingShowsTitle,
-      );
-      if (spec == null) {
-        clear();
-        return;
-      }
-      await _applyPreMiDSpec(spec, logTag: 'setBrowsing');
+    if (!cfg.enabled) {
+      clear();
       return;
     }
-
-    _cancelScheduledClear();
-    final revision = ++_presenceRevision;
-    final large = await _resolveLarge(posterUrl);
-    final logo = await _appLogoKey();
-    if (revision != _presenceRevision || !_allowed) return;
-    _current = DiscordActivity(
-      name: DiscordConfig.appName,
-      type: 0, // Playing → "Playing Zangetsu"
-      details: (browsingShowsTitle && title != null)
-          ? 'Looking at $title'
-          : 'Browsing',
-      largeImage: large,
-      largeText: title ?? DiscordConfig.appName,
-      smallImage: smallImageSrc == 'logo' && large != null ? logo : null,
+    final spec = buildPreMiDBrowsingSpec(
+      cfg,
+      kind: kind,
+      title: title,
+      posterUrl: posterUrl,
+      browsingShowsTitle: browsingShowsTitle,
     );
-    debugPrint(
-      '[discord] setBrowsing ${title ?? "(app)"} image=${_current!.largeImage} '
-      'gateway=${_gateway != null} send=$_canRun',
-    );
-    if (_canRun) {
-      _queuePresenceSend();
-    } else {
-      debugPrint('[discord] setBrowsing held, not sent ($_skipReason)');
+    if (spec == null) {
+      clear();
+      return;
     }
+    await _applyPreMiDSpec(spec, logTag: 'setBrowsing');
   }
 
   Future<void> _applyPreMiDSpec(
@@ -772,58 +515,115 @@ class DiscordRpc {
   }) async {
     _cancelScheduledClear();
     final revision = ++_presenceRevision;
-    final resolvedLarge = spec.largeImageUrl != null
-        ? (await _externalAsset(
-                spec.largeImageUrl!,
-                applicationId: spec.applicationId,
-              ) ??
-              spec.largeImageUrl)
-        : null;
-    final resolvedSmall = spec.smallImageUrl != null
-        ? (await _externalAsset(
-                spec.smallImageUrl!,
-                applicationId: spec.applicationId,
-              ) ??
-              spec.smallImageUrl)
-        : null;
+    final resolvedLarge = await _resolveAsset(
+      spec.largeImageUrl,
+      applicationId: spec.applicationId,
+    );
+    final resolvedSmall = await _resolveAsset(
+      spec.smallImageUrl,
+      applicationId: spec.applicationId,
+    );
     if (revision != _presenceRevision || !_allowed) return;
-    _current = spec.toActivity(
+    _mediaActivity = spec.toActivity(
       resolvedLarge: resolvedLarge,
       resolvedSmall: resolvedSmall,
     );
+    await _applyIdleOrMedia();
     debugPrint(
       '[discord] PreMiD $logTag service=${spec.serviceName} '
-      'appId=${spec.applicationId} name="${_current!.name}" '
-      'details=${_current!.details}',
+      'appId=${spec.applicationId} name="${_effectiveActivity?.name}"',
     );
-    if (_canRun) {
-      _queuePresenceSend();
-    }
+    if (_canRun) _queuePresenceSend();
   }
 
-  /// Discord drops status updates that arrive too close together. A Watching
-  /// line with no duration (end=null) followed ~1s later by the real bar would
-  /// leave the profile stuck without a progress bar.
+  Future<void> _applyIdleOrMedia() async {
+    final roxy = roxyConfig;
+    if (roxy.gameSpoofing) {
+      if (_roxySelectedGameKey != roxy.selectedGame.key ||
+          _roxyGameStartMs == null) {
+        _roxySelectedGameKey = roxy.selectedGame.key;
+        _roxyGameStartMs = DateTime.now().millisecondsSinceEpoch;
+      }
+    } else {
+      _roxySelectedGameKey = null;
+      _roxyGameStartMs = null;
+    }
+
+    if (roxy.hasActiveActivity &&
+        (roxy.overrideMediaPresence || _mediaActivity == null)) {
+      final raw = buildRoxyRpcActivity(
+        roxy,
+        fallbackAppId: DiscordConfig.applicationId,
+        gameStartMs: _roxyGameStartMs,
+      );
+      if (raw != null) {
+        final appId = raw.applicationId ?? DiscordConfig.applicationId;
+        final large = await _resolveAsset(raw.largeImage, applicationId: appId);
+        final small = await _resolveAsset(raw.smallImage, applicationId: appId);
+        _effectiveActivity = DiscordActivity(
+          applicationId: raw.applicationId,
+          name: raw.name,
+          type: raw.type,
+          details: raw.details,
+          state: raw.state,
+          url: raw.url,
+          platform: raw.platform,
+          largeImage: large,
+          largeText: raw.largeText,
+          smallImage: small,
+          smallText: raw.smallText,
+          startMs: raw.startMs,
+          endMs: raw.endMs,
+          buttons: raw.buttons,
+          statusDisplayType: raw.statusDisplayType,
+        );
+        return;
+      }
+    }
+    _effectiveActivity = _mediaActivity;
+  }
+
+  List<Map<String, dynamic>> _extraActivities() {
+    final roxy = roxyConfig;
+    final customStatus = buildCustomStatusActivity(
+      customStatus: roxy.customStatus,
+      emoji: roxy.customEmoji,
+    );
+    return [if (customStatus != null) customStatus];
+  }
+
+  List<Map<String, dynamic>> _currentSerializedActivities() {
+    if (!_canRun) return const [];
+    return discordActivitiesList(
+      _effectiveActivity,
+      _effectiveActivity?.applicationId ?? DiscordConfig.applicationId,
+      extraActivities: _extraActivities(),
+    );
+  }
+
   void _queuePresenceSend() {
     _presenceSendTimer?.cancel();
-    _presenceSendTimer = Timer(const Duration(milliseconds: 400), () {
-      if (_canRun) _gateway?.setPresence(_current, status: presenceStatus);
+    _presenceSendTimer = Timer(const Duration(milliseconds: 300), () {
+      if (!_canRun) return;
+      final extra = _extraActivities();
+      _gateway?.setPresence(
+        _effectiveActivity,
+        status: presenceStatus,
+        extraActivities: extra,
+      );
+      unawaited(platformSpoofer.syncPresence(presenceStatus));
     });
   }
 
-  /// Drop the current activity. [delay] is for player teardown: Android
-  /// disposes the player on `paused`, then immediately rebuilds it — a new
-  /// [setWatching] cancels the timer so Watching survives. A real exit
-  /// (no follow-up presence) still clears after the delay.
   void clear({Duration delay = Duration.zero}) {
     _presenceRevision++;
     _clearTimer?.cancel();
     if (delay <= Duration.zero) {
-      _applyClear();
+      unawaited(_applyClear());
       return;
     }
     debugPrint('[discord] clear scheduled in ${delay.inMilliseconds}ms');
-    _clearTimer = Timer(delay, _applyClear);
+    _clearTimer = Timer(delay, () => unawaited(_applyClear()));
   }
 
   void _cancelScheduledClear() {
@@ -833,144 +633,133 @@ class DiscordRpc {
     _clearTimer = null;
   }
 
-  void _applyClear() {
+  Future<void> _applyClear() async {
     _clearTimer = null;
     _presenceSendTimer?.cancel();
     _presenceSendTimer = null;
     _readingSessionKey = null;
     _readingSessionStartMs = null;
-    debugPrint('[discord] clear presence gateway=${_gateway != null}');
-    _current = null;
-    _gateway?.setPresence(null, status: presenceStatus);
-  }
-
-  // ── Internals ───────────────────────────────────────────────────────────
-  Future<void> _connect() async {
-    final wantUserToken = _hasUserTokenRpc;
-    if (_gateway != null && _gatewayUsingUserToken == wantUserToken) {
-      debugPrint(
-        '[discord] already connected — re-push current=${_current?.name}',
+    _mediaActivity = null;
+    await _applyIdleOrMedia();
+    if (_canRun) {
+      final extra = _extraActivities();
+      _gateway?.setPresence(
+        _effectiveActivity,
+        status: presenceStatus,
+        extraActivities: extra,
       );
-      _presenceSendTimer?.cancel();
-      _gateway!.setPresence(_current, status: presenceStatus);
-      return;
+      unawaited(platformSpoofer.syncPresence(presenceStatus));
     }
-    if (_gateway != null) {
-      await _disconnect();
-    }
-
-    if (wantUserToken) {
-      final userToken = platformSpoofer.userToken;
-      if (userToken != null && userToken.isNotEmpty) {
-        debugPrint('[discord] connecting gateway via user token (PreMiD mode)');
-        _gatewayUsingUserToken = true;
-        _gateway = DiscordGateway(
-          userToken,
-          capabilities: 4093,
-          properties: SpoofPlatform.desktop.properties,
-        )..connect();
-        _gateway!.setPresence(_current, status: presenceStatus);
-        return;
-      }
-    }
-
-    final token = await getValidAccessToken();
-    if (token == null || token.isEmpty) {
-      debugPrint('[discord] connect skipped (no valid token)');
-      return;
-    }
-    debugPrint('[discord] connecting gateway');
-    _gatewayUsingUserToken = false;
-    _gateway =
-        (supportsNativeDiscordPresence
-              ? DiscordSdkGateway(token, onAuthFailure: _onAuthFailure)
-              : DiscordGateway('Bearer $token', onAuthFailure: _onAuthFailure))
-          ..connect();
-    _gateway!.setPresence(_current, status: presenceStatus);
   }
 
-  /// Gateway rejected the session (op 9): refresh once and resume on the same
-  /// socket; a dead refresh token means logout and the settings show login.
-  Future<void> _onAuthFailure() async {
-    debugPrint('[discord] session rejected — refreshing');
-    final token = await _refreshNow();
-    if (token == null || token.isEmpty) {
-      debugPrint('[discord] refresh dead — logging out');
-      await logout();
+  // ── Gateway Internals ────────────────────────────────────────────────────
+  Future<void> _connect() async {
+    if (_gateway != null) {
+      _presenceSendTimer?.cancel();
+      _gateway!.setPresence(
+        _effectiveActivity,
+        status: presenceStatus,
+        extraActivities: _extraActivities(),
+      );
       return;
     }
-    _gateway?.updateToken('Bearer $token');
+    final token = platformSpoofer.userToken;
+    if (token == null || token.isEmpty) {
+      debugPrint('[discord] connect skipped (no user token)');
+      return;
+    }
+    debugPrint('[discord] connecting v9 user gateway');
+    _gateway = DiscordGateway(
+      token,
+      capabilities: 0,
+      webSocketFactory: _wsFactory,
+      onStateChanged: (state, {username, error}) {
+        if (username != null && username.isNotEmpty) {
+          unawaited(_maybeBox?.put('username', username));
+        }
+        if (state == DiscordGatewayState.authFailed) {
+          lastAuthError = error;
+        } else if (state == DiscordGatewayState.ready) {
+          lastAuthError = null;
+        }
+        notifyListeners();
+      },
+      onAuthFailure: () async {
+        lastAuthError =
+            'Discord rejected the user token. Please re-enter a valid token.';
+        notifyListeners();
+      },
+    )..connect();
+    _gateway!.setPresence(
+      _effectiveActivity,
+      status: presenceStatus,
+      extraActivities: _extraActivities(),
+    );
+    notifyListeners();
   }
 
   Future<void> _disconnect() async {
     _presenceRevision++;
     final g = _gateway;
     _gateway = null;
-    _gatewayUsingUserToken = false;
     if (g == null) return;
     _cancelScheduledClear();
     _presenceSendTimer?.cancel();
     _presenceSendTimer = null;
-    debugPrint('[discord] disconnect (flush clear first)');
+    debugPrint('[discord] disconnect');
     await g.clearThenClose();
   }
 
-  /// Large image per the user's choice: the poster via external-assets, the
-  /// app logo, or nothing. Unconfigured values fall back to the old behavior
-  /// (poster, else logo) so an update never blanks existing presence.
-  Future<String?> _resolveLarge(String? posterUrl) async {
-    final src = largeImageSrc;
-    if (src == 'off') return null;
-    if (src == 'logo' || posterUrl == null) return _appLogoKey();
-    return await _externalAsset(posterUrl) ?? await _appLogoKey();
-  }
+  /// Resolves an image URL into a Discord-accepted `mp:...` key.
+  /// - `mp:...` and numeric asset IDs pass through untouched
+  /// - `cdn.discordapp.com` / `media.discordapp.net` URLs convert to `mp:...`
+  /// - Other `http(s)` URLs are proxied via `/api/v9/applications/{appId}/external-assets`
+  /// - Never returns an unproxied `https://` URL (Discord drops raw URLs).
+  Future<String?> _resolveAsset(
+    String? url, {
+    required String applicationId,
+  }) async {
+    if (url == null || url.trim().isEmpty) return null;
+    final normalized = normalizeDiscordAssetUrl(url);
+    if (normalized != null) return normalized;
 
-  /// App logo as a Discord-displayable image key (proxied URL, not the
-  /// named `logo` portal asset — that one isn't uploaded, so Discord shows ?).
-  Future<String> _appLogoKey() async {
-    final key = await _externalAsset(DiscordConfig.appLogoUrl);
-    return key ?? DiscordConfig.appLogoUrl;
-  }
-
-  /// Convert a poster URL into a Discord-displayable `mp:external/...` key via
-  /// the external-assets API (so the real cover shows). Cached per appId+URL.
-  Future<String?> _externalAsset(String url, {String? applicationId}) async {
-    final targetAppId = applicationId ?? DiscordConfig.applicationId;
-    final useUserToken = _gatewayUsingUserToken && platformSpoofer.hasUserToken;
-    // The native SDK resolves artwork URLs itself.
-    if (!useUserToken && supportsNativeDiscordPresence) return url;
-    final cacheKey = '$targetAppId|$url';
+    final cacheKey = '$applicationId|$url';
     final cached = _assetCache[cacheKey];
     if (cached != null) return cached;
 
-    String? authHeader;
-    if (useUserToken) {
-      authHeader = platformSpoofer.userToken;
-    } else {
-      final token = await getValidAccessToken();
-      if (token != null && token.isNotEmpty) {
-        authHeader = 'Bearer $token';
+    final token = platformSpoofer.userToken;
+    if (token == null || token.isEmpty) return null;
+
+    for (final appId in {applicationId, DiscordConfig.applicationId}) {
+      try {
+        final r = await _dio.post<dynamic>(
+          '${DiscordConfig.api}/applications/$appId/external-assets',
+          data: {
+            'urls': [url],
+          },
+          options: Options(
+            headers: {
+              'Authorization': token,
+              'User-Agent': DiscordConfig.userAgent,
+            },
+            validateStatus: (s) => s != null && s < 500,
+          ),
+        );
+        if (r.statusCode != null && r.statusCode! >= 200 && r.statusCode! < 300) {
+          final list = r.data;
+          if (list is List && list.isNotEmpty && list.first is Map) {
+            final path = (list.first as Map)['external_asset_path'] as String?;
+            if (path != null && path.isNotEmpty) {
+              final key = 'mp:$path';
+              _assetCache[cacheKey] = key;
+              return key;
+            }
+          }
+        }
+      } catch (e) {
+        debugPrint('[discord] external-assets ($appId) failed: $e');
       }
     }
-    if (authHeader == null || authHeader.isEmpty || !DiscordConfig.configured) {
-      return null;
-    }
-    try {
-      final r = await _dio.post<dynamic>(
-        '${DiscordConfig.api}/applications/$targetAppId/external-assets',
-        data: {
-          'urls': [url],
-        },
-        options: Options(headers: {'Authorization': authHeader}),
-      );
-      final list = r.data as List<dynamic>;
-      final path = (list.first as Map)['external_asset_path'] as String;
-      final key = 'mp:$path';
-      _assetCache[cacheKey] = key;
-      return key;
-    } catch (e) {
-      debugPrint('[discord] external asset failed ($targetAppId): $e');
-      return null; // fall back to raw URL or app logo
-    }
+    return null;
   }
 }

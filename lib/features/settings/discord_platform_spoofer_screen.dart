@@ -146,8 +146,7 @@ class _DiscordPlatformSpooferScreenState
     );
     controller.dispose();
     if (token == null || token.isEmpty) return;
-    await _spoofer.setUserToken(token);
-    await _rpc.refreshTransport();
+    await _rpc.connectWithToken(token);
   }
 
   Future<void> _clearToken() async {
@@ -160,8 +159,7 @@ class _DiscordPlatformSpooferScreenState
       destructive: true,
     );
     if (ok != true) return;
-    await _spoofer.clearUserToken();
-    await _rpc.refreshTransport();
+    await _rpc.logout();
   }
 
   @override

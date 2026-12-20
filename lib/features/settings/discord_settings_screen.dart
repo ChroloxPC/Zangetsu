@@ -1,20 +1,22 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/di/injector.dart';
 import '../../core/discord/discord_config.dart';
-import '../../core/discord/discord_presence.dart';
+import '../../core/discord/discord_gateway.dart';
 import '../../core/discord/discord_rpc.dart';
+import '../../core/discord/premid_presence.dart';
+import '../../core/models/provider_info.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
-import '../../l10n/l10n.dart';
 import '../../core/ui/app_dialog.dart';
 import '../../core/ui/settings_widgets.dart';
+import '../../l10n/l10n.dart';
 import 'discord_platform_spoofer_screen.dart';
 import 'premid_settings_screen.dart';
+import 'roxy_rpc_settings_screen.dart';
 
-/// Connect Discord (OAuth in the external browser — no token scraping) and
-/// toggle Rich Presence. Presence shows what you're watching/browsing on your
-/// profile while the app is open. Tokens live only on this device.
+/// Unified PreMiD + Roxy+ Activity Sharing hub (replaces Zangetsu's OAuth2/SDK RPC).
 class DiscordSettingsScreen extends StatefulWidget {
   const DiscordSettingsScreen({super.key});
 
@@ -26,31 +28,112 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
   DiscordRpc get _rpc => sl<DiscordRpc>();
   bool _busy = false;
 
-  Future<void> _connect() async {
+  @override
+  void initState() {
+    super.initState();
+    _rpc.addListener(_onRpcChanged);
+  }
+
+  @override
+  void dispose() {
+    _rpc.removeListener(_onRpcChanged);
+    super.dispose();
+  }
+
+  void _onRpcChanged() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _connectToken() async {
     if (_busy) return;
+    final controller = TextEditingController();
+    var obscure = true;
+    final token = await AppDialog.show<String>(
+      context,
+      title: 'Connect Discord (Token)',
+      body: StatefulBuilder(
+        builder: (ctx, setInner) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'PreMiD, Roxy+ RPC, and Device Spoofer authenticate directly via your Discord user token '
+              '(stored securely in Android Keystore).',
+              style: AppText.caption,
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: controller,
+              obscureText: obscure,
+              autocorrect: false,
+              enableSuggestions: false,
+              decoration: InputDecoration(
+                labelText: 'Discord Token',
+                border: const OutlineInputBorder(),
+                suffixIcon: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: 'Paste',
+                      icon: const Icon(Icons.paste_rounded, size: 18),
+                      onPressed: () async {
+                        final clip = await Clipboard.getData('text/plain');
+                        if (clip?.text != null) {
+                          controller.text = clip!.text!.trim();
+                        }
+                      },
+                    ),
+                    IconButton(
+                      tooltip: obscure ? 'Show' : 'Hide',
+                      icon: Icon(
+                        obscure
+                            ? Icons.visibility_rounded
+                            : Icons.visibility_off_rounded,
+                        size: 18,
+                      ),
+                      onPressed: () => setInner(() => obscure = !obscure),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TvAlertAction(
+          label: context.l10n.cancel,
+          onTap: () => Navigator.of(context, rootNavigator: true).pop(),
+        ),
+        TvAlertAction(
+          label: 'Connect',
+          onTap: () => Navigator.of(
+            context,
+            rootNavigator: true,
+          ).pop(controller.text.trim()),
+        ),
+      ],
+    );
+    controller.dispose();
+    if (token == null || token.isEmpty || !mounted) return;
+
     setState(() => _busy = true);
     var ok = false;
     try {
-      ok = await _rpc.connect();
-    } catch (_) {
-      _rpc.lastAuthError =
-          'Could not complete Discord login. Please try again.';
+      ok = await _rpc.connectWithToken(token);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
     if (!mounted) return;
-    if (!ok) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(_rpc.lastAuthError ?? 'Discord login failed')),
-      );
-      return;
-    }
-    await _rpc.setEnabled(true);
-    if (!mounted) return;
-    setState(() {});
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(context.l10n.discordConnected)));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          ok
+              ? context.l10n.discordConnected
+              : (_rpc.lastAuthError ?? 'Discord token verification failed'),
+        ),
+      ),
+    );
   }
 
   Future<void> _disconnect() async {
@@ -66,9 +149,22 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
     if (mounted) setState(() {});
   }
 
+  (String, Color) _gatewayBadge() {
+    if (!_rpc.loggedIn) return ('Not connected', AppColors.textSecondary);
+    if (!_rpc.enabled) return ('Paused (Activity Sharing off)', AppColors.textSecondary);
+    return switch (_rpc.gatewayState) {
+      DiscordGatewayState.ready => ('Gateway Connected', const Color(0xFF23A55A)),
+      DiscordGatewayState.connecting => ('Connecting Gateway…', const Color(0xFFF0B232)),
+      DiscordGatewayState.authFailed => ('Token Rejected', const Color(0xFFF23F43)),
+      DiscordGatewayState.error => ('Gateway Error', const Color(0xFFF23F43)),
+      DiscordGatewayState.disconnected => ('Disconnected', AppColors.textSecondary),
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     final connected = _rpc.loggedIn;
+    final gwBadge = _gatewayBadge();
     return Scaffold(
       backgroundColor: AppColors.bg,
       appBar: settingsAppBar(context.l10n.discord),
@@ -78,19 +174,6 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
           child: ListView(
             padding: const EdgeInsets.symmetric(vertical: 16),
             children: [
-              if (!DiscordConfig.configured)
-                SettingsCard(
-                  children: [
-                    SettingsTile(
-                      icon: Icons.warning_amber_rounded,
-                      title: context.l10n.notConfigured,
-                      subtitle: context
-                          .l10n
-                          .aDiscordApplicationIDMustBeSetInTheBuildFirst,
-                      subtitleMaxLines: null,
-                    ),
-                  ],
-                ),
               SettingsCard(
                 children: [
                   if (connected)
@@ -102,8 +185,8 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
                           ? _rpc.username
                           : context.l10n.discord,
                       subtitle: _rpc.username.isNotEmpty
-                          ? '@${_rpc.username}'
-                          : null,
+                          ? '@${_rpc.username} · ${gwBadge.$1}'
+                          : gwBadge.$1,
                       leading: _rpc.avatarUrl.isNotEmpty
                           ? ClipOval(
                               child: Image.network(
@@ -120,6 +203,7 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
                               ),
                             )
                           : null,
+                      onTap: _busy ? null : _connectToken,
                     )
                   else
                     SettingsTile(
@@ -131,9 +215,9 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
                           : context.l10n.connectDiscord,
                       subtitle: _busy
                           ? null
-                          : context.l10n.signInSoYourStatusCanShow,
+                          : 'Sign in with your Discord token to power PreMiD, Custom RPC & Device Spoofer',
                       subtitleMaxLines: null,
-                      onTap: _busy ? null : _connect,
+                      onTap: _busy ? null : _connectToken,
                       trailing: _busy
                           ? const SizedBox(
                               width: 20,
@@ -145,10 +229,11 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
                   if (connected)
                     SettingsTile(
                       autofocus: true,
-                      icon: Icons.gamepad_outlined,
+                      icon: Icons.extension_rounded,
                       iconAccent: true,
                       title: context.l10n.richPresence,
-                      subtitle: context.l10n.showWhatYouReWatchingOnYourProfile,
+                      subtitle:
+                          'PreMiD activity sharing (Crunchyroll, Netflix & 📖 Reading)',
                       subtitleMaxLines: null,
                       onTap: () => _setEnabled(!_rpc.enabled),
                       trailing: Switch.adaptive(
@@ -159,6 +244,20 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
                     ),
                 ],
               ),
+              if (_rpc.lastAuthError != null) ...[
+                const SizedBox(height: 12),
+                SettingsCard(
+                  children: [
+                    SettingsTile(
+                      icon: Icons.error_outline_rounded,
+                      destructive: true,
+                      title: 'Connection Error',
+                      subtitle: _rpc.lastAuthError,
+                      subtitleMaxLines: null,
+                    ),
+                  ],
+                ),
+              ],
               if (connected) ...[
                 const SizedBox(height: 12),
                 SettingsCard(
@@ -186,13 +285,33 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
                     icon: Icons.extension_rounded,
                     title: 'PreMiD',
                     subtitle: _rpc.premidEnabled
-                        ? 'Active · Crunchyroll, Netflix & ${_rpc.premidConfig.effectiveReadingEmoji} Reading'
-                        : 'Crunchyroll (Anime), Netflix (Movie/TV), 📖 Reading',
+                        ? 'Active · Crunchyroll (Anime), Netflix (Movie/TV), ${_rpc.premidConfig.effectiveReadingEmoji} Reading'
+                        : 'Disabled',
                     subtitleMaxLines: 2,
                     onTap: () async {
                       await Navigator.of(context).push<void>(
                         MaterialPageRoute<void>(
                           builder: (_) => const PreMiDSettingsScreen(),
+                        ),
+                      );
+                      if (mounted) setState(() {});
+                    },
+                  ),
+                  SettingsTile(
+                    icon: Icons.tune_rounded,
+                    title: 'Custom RPC & Status (Roxy+)',
+                    subtitle: _rpc.roxyConfig.gameSpoofing
+                        ? 'Game Spoof: ${_rpc.roxyConfig.selectedGame.name}'
+                        : _rpc.roxyConfig.customRpcEnabled
+                        ? 'Custom RPC: ${_rpc.roxyConfig.name}'
+                        : _rpc.roxyConfig.customStatus.isNotEmpty
+                        ? 'Status: ${_rpc.roxyConfig.customStatus}'
+                        : 'Custom status, emoji, game spoofing & buttons',
+                    subtitleMaxLines: 2,
+                    onTap: () async {
+                      await Navigator.of(context).push<void>(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const RoxyRpcSettingsScreen(),
                         ),
                       );
                       if (mounted) setState(() {});
@@ -218,14 +337,8 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
               ),
               SettingsSectionLabel(context.l10n.presencePreview, muted: true),
               _preview(),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(24, 14, 24, 20),
-                child: Text(
-                  context.l10n.discordPresenceBlurb,
-                  style: AppText.caption,
-                ),
-              ),
-              if (connected)
+              if (connected) ...[
+                const SizedBox(height: 16),
                 SettingsCard(
                   children: [
                     SettingsTile(
@@ -236,6 +349,7 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
                     ),
                   ],
                 ),
+              ],
             ],
           ),
         ),
@@ -388,8 +502,19 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
   }
 
   Widget _preview() {
-    const title = 'BLEACH: Thousand-Year Blood War';
-    const episode = 'Episode 1 · The Blood Warfare';
+    final spec = buildPreMiDWatchingSpec(
+      _rpc.premidConfig,
+      kind: PreMiDMediaKind.anime,
+      title: 'BLEACH: Thousand-Year Blood War',
+      episodeLabel: 'Episode 1 · The Blood Warfare',
+      posterUrl: 'https://images.metahub.space/poster/small/tt14986406/img',
+      position: const Duration(minutes: 12),
+      duration: const Duration(minutes: 24),
+      openUrl: 'https://zangetsu.online',
+    );
+    final header = spec?.name ?? 'Crunchyroll';
+    final details = spec?.details ?? 'Episode 1 · The Blood Warfare';
+    final state = spec?.state ?? 'on Crunchyroll';
     return SettingsCard(
       children: [
         Padding(
@@ -398,7 +523,7 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Watching ${discordSourceLine(_rpc.nameSrc, title: title, episode: episode, appText: DiscordConfig.appName)}',
+                'Watching $header',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: AppText.body.copyWith(color: AppColors.textPrimary),
@@ -443,11 +568,15 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
                               shape: BoxShape.circle,
                             ),
                             child: ClipOval(
-                              child: Image.asset(
-                                'assets/icon/app_icon.png',
+                              child: Image.network(
+                                DiscordConfig.crunchyrollLogoUrl,
                                 width: 28,
                                 height: 28,
                                 excludeFromSemantics: true,
+                                errorBuilder: (_, _, _) => const Icon(
+                                  Icons.extension_rounded,
+                                  size: 24,
+                                ),
                               ),
                             ),
                           ),
@@ -461,24 +590,12 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          discordSourceLine(
-                            _rpc.detailsSrc,
-                            title: title,
-                            episode: episode,
-                            appText: DiscordConfig.appName,
-                          ),
+                          details,
                           style: AppText.headline.copyWith(height: 1.3),
                         ),
                         const SizedBox(height: 6),
                         Text(
-                          discordSourceLine(
-                            _rpc.stateSrc,
-                            title: title,
-                            episode: episode,
-                            appText: _rpc.premidEnabled
-                                ? 'on Crunchyroll'
-                                : 'on ${DiscordConfig.appName}',
-                          ),
+                          state,
                           style: AppText.body.copyWith(fontSize: 13),
                         ),
                       ],
@@ -501,26 +618,6 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
                   Text('12:00', style: AppText.caption),
                   Text('24:00', style: AppText.caption),
                 ],
-              ),
-              const SizedBox(height: 14),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 11,
-                ),
-                decoration: BoxDecoration(
-                  color: AppColors.surface2,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  context.l10n.presenceButtonLabelHint,
-                  textAlign: TextAlign.center,
-                  style: AppText.body.copyWith(
-                    color: AppColors.textSecondary,
-                    fontSize: 13,
-                  ),
-                ),
               ),
             ],
           ),

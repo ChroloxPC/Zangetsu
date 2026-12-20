@@ -245,23 +245,6 @@ class _PreMiDSettingsScreenState extends State<PreMiDSettingsScreen> {
                       onChanged: (v) => _setPreMiD('premidEnabled', v),
                     ),
                   ),
-                  if (_rpc.platformSpoofer.hasUserToken)
-                    SettingsTile(
-                      icon: Icons.verified_user_outlined,
-                      title: 'Authentic PreMiD App IDs (User Token)',
-                      subtitle:
-                          'Use your saved User Token to publish real Crunchyroll / Netflix App IDs',
-                      subtitleMaxLines: null,
-                      onTap: () => _setPreMiD(
-                        'premidUseUserToken',
-                        !cfg.useUserTokenForRpc,
-                      ),
-                      trailing: Switch.adaptive(
-                        value: cfg.useUserTokenForRpc,
-                        activeThumbColor: AppColors.accent,
-                        onChanged: (v) => _setPreMiD('premidUseUserToken', v),
-                      ),
-                    ),
                 ],
               ),
               const SettingsSectionLabel('Spoof Profiles'),
@@ -671,6 +654,5 @@ extension on PreMiDConfig {
     statusDisplayType: statusDisplayType,
     showButton: showButton,
     buttonLabel: buttonLabel,
-    useUserTokenForRpc: useUserTokenForRpc,
   );
 }

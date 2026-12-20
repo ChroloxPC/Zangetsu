@@ -18,6 +18,7 @@ import '../auth/tv_tracker_connect_screen.dart';
 import 'discord_platform_spoofer_screen.dart';
 import 'discord_settings_screen.dart';
 import 'premid_settings_screen.dart';
+import 'roxy_rpc_settings_screen.dart';
 import 'tracker_settings_screen.dart';
 
 typedef _TrackerRow = ({String id, String name, Tracker tracker});
@@ -168,6 +169,23 @@ class _ConnectedServicesScreenState extends State<ConnectedServicesScreen> {
                         ),
                       ),
                       onTap: () => _open(const PreMiDSettingsScreen()),
+                    ),
+                    SettingsTile(
+                      icon: Icons.tune_rounded,
+                      title: 'Custom RPC & Status',
+                      subtitle:
+                          'Custom status, emoji, game spoofing & custom RPC',
+                      subtitleMaxLines: 2,
+                      trailing: Text(
+                        discord.roxyConfig.hasActiveActivity ||
+                                discord.roxyConfig.customStatus.isNotEmpty
+                            ? 'Active'
+                            : 'Idle',
+                        style: AppText.caption.copyWith(
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                      onTap: () => _open(const RoxyRpcSettingsScreen()),
                     ),
                     SettingsTile(
                       icon: Icons.devices_rounded,

@@ -8,6 +8,7 @@ import 'package:hive/hive.dart';
 import 'package:watch_app/core/di/injector.dart';
 import 'package:watch_app/core/discord/discord_rpc.dart';
 import 'package:watch_app/core/models/episode.dart';
+import 'package:watch_app/core/models/provider_info.dart';
 import 'package:watch_app/core/playback/playback_prefs.dart';
 import 'package:watch_app/core/playback/resume_store.dart';
 import 'package:watch_app/features/player/phone_playback_launch.dart';
@@ -26,6 +27,8 @@ class _Presence extends DiscordRpc {
     Duration duration = Duration.zero,
     bool playing = true,
     String? openUrl,
+    ProviderType? mediaType,
+    bool isSeries = false,
   }) async {
     updates.add((
       title: title,

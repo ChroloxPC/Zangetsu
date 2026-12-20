@@ -32,7 +32,7 @@ enum PreMiDMediaKind {
 /// & Netflix) plus Zangetsu's `📖` reading spoof for Manga & Novels.
 class PreMiDConfig {
   const PreMiDConfig({
-    this.enabled = false,
+    this.enabled = true,
     this.animeCrunchyrollSpoof = true,
     this.movieNetflixSpoof = true,
     this.readingSpoof = true,
@@ -50,10 +50,9 @@ class PreMiDConfig {
     this.statusDisplayType = 0,
     this.showButton = true,
     this.buttonLabel = '',
-    this.useUserTokenForRpc = true,
   });
 
-  /// Master PreMiD toggle. When false, standard Zangetsu presence is used.
+  /// Master PreMiD toggle (enabled by default).
   final bool enabled;
 
   /// Spoof watching/browsing Anime as Crunchyroll (`PreMiD/Activities`).
@@ -108,10 +107,6 @@ class PreMiDConfig {
 
   /// Custom button label override (empty uses spoof-appropriate default).
   final String buttonLabel;
-
-  /// When a Discord User Token is configured, use it to push authentic
-  /// Crunchyroll / Netflix Application IDs over the Gateway.
-  final bool useUserTokenForRpc;
 
   String get effectiveReadingEmoji {
     final trimmed = readingEmoji.trim();
