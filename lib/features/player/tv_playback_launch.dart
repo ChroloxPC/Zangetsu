@@ -8,6 +8,7 @@ import '../../core/di/injector.dart';
 import '../../core/metadata/title_logo_service.dart';
 import '../../core/models/episode.dart';
 import '../../core/models/media_item.dart';
+import '../../core/models/provider_info.dart';
 import '../../core/models/video_source.dart';
 import '../../core/platform/apple_tv.dart';
 import '../../core/playback/tv_playback_helpers.dart';
@@ -100,6 +101,7 @@ Future<void> launchTvPlayback({
   int? tmdbId,
   bool tmdbIsTv = false,
   String? imdbId,
+  ProviderType? mediaType,
   MediaItem? listItem,
   String? synopsis,
   String? year,
@@ -251,6 +253,7 @@ Future<void> launchTvPlayback({
         tmdbId: tmdbId,
         tmdbIsTv: tmdbIsTv,
         imdbId: imdbId,
+        mediaType: mediaType ?? listItem?.type,
       );
       if (!started && context.mounted) {
         // Dismiss the loading overlay BEFORE showing the error dialog so
@@ -294,6 +297,7 @@ Future<void> launchTvPlayback({
         tmdbId: tmdbId,
         tmdbIsTv: tmdbIsTv,
         imdbId: imdbId,
+        mediaType: mediaType ?? listItem?.type,
         synopsis: synopsis,
         year: year,
         cast: cast,
@@ -364,6 +368,7 @@ Future<void> launchTvPlayback({
             tmdbId: tmdbId,
             tmdbIsTv: tmdbIsTv,
             imdbId: imdbId,
+            mediaType: mediaType,
             listItem: listItem,
             sourceHop: sourceHop + 1,
           );
@@ -408,6 +413,7 @@ Future<void> launchTvPlayback({
               tmdbId: tmdbId,
               tmdbIsTv: tmdbIsTv,
               imdbId: imdbId,
+              mediaType: mediaType,
               listItem: listItem,
               skipOverlay: true,
               // Still the same play: a fresh hop count would run
@@ -441,6 +447,7 @@ Future<void> launchTvPlayback({
           tmdbId: tmdbId,
           tmdbIsTv: tmdbIsTv,
           imdbId: imdbId,
+          mediaType: mediaType ?? listItem?.type,
         ),
       ),
     );

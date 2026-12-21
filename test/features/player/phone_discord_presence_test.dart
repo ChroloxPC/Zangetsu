@@ -6,8 +6,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:watch_app/core/di/injector.dart';
+import 'package:watch_app/core/discord/discord_config.dart';
 import 'package:watch_app/core/discord/discord_rpc.dart';
 import 'package:watch_app/core/models/episode.dart';
+import 'package:watch_app/core/models/provider_info.dart';
 import 'package:watch_app/core/playback/playback_prefs.dart';
 import 'package:watch_app/core/playback/resume_store.dart';
 import 'package:watch_app/features/player/phone_playback_launch.dart';
@@ -15,7 +17,7 @@ import 'package:watch_app/features/player/phone_playback_launch.dart';
 class _Presence extends DiscordRpc {
   _Presence() : super(Dio());
   final updates =
-      <({String title, String? episode, bool playing, Duration position})>[];
+      <({String title, String? episode, bool playing, Duration position, DiscordSection? section})>[];
   int clears = 0;
   @override
   Future<void> setWatching({
@@ -26,12 +28,16 @@ class _Presence extends DiscordRpc {
     Duration duration = Duration.zero,
     bool playing = true,
     String? openUrl,
+    DiscordSection? section,
+    bool isMovie = false,
+    bool isTv = false,
   }) async {
     updates.add((
       title: title,
       episode: episodeLabel,
       playing: playing,
       position: position,
+      section: section,
     ));
   }
 
@@ -95,7 +101,7 @@ void main() {
     await replied.future;
   }
 
-  Future<bool> open(_Resume resume, {bool peek = false}) =>
+  Future<bool> open(_Resume resume, {bool peek = false, ProviderType? mediaType}) =>
       PhoneNativePlayer.play(
         sourceId: 'test',
         episodes: const [
@@ -107,13 +113,14 @@ void main() {
         resolveSources: (_) async => [],
         showTitle: 'Series',
         showUrl: 'series',
+        mediaType: mediaType,
         peek: peek,
       );
   test(
     'native play, pause, episode change, seek and exit update presence',
     () async {
       final resume = _Resume();
-      final playback = open(resume);
+      final playback = open(resume, mediaType: ProviderType.anime);
       await launched.future;
       await Future<void>.delayed(Duration.zero);
       await send('discordPresence', {
@@ -123,6 +130,7 @@ void main() {
         'playing': true,
       });
       expect(presence.updates.single.title, 'Series');
+      expect(presence.updates.single.section, DiscordSection.anime);
       expect(presence.updates.single.playing, isTrue);
       await send('discordPresence', {
         'index': 99,

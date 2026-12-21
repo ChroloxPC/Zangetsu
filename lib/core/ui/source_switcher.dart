@@ -422,6 +422,34 @@ ProviderType sourceTypeOf(String id) {
   return ProviderType.values.asNameMap()[t] ?? ProviderType.anime;
 }
 
+/// Best-effort [ProviderType] for Discord section resolution when resuming
+/// history/downloads outside a detail screen.
+ProviderType? discordMediaTypeForSource(
+  String sourceId, {
+  String? showUrl,
+  int? malId,
+}) {
+  if (malId != null) return ProviderType.anime;
+  if (showUrl != null && ZmodeIds.isZ(showUrl)) {
+    final c = ZmodeIds.parseShow(showUrl);
+    if (c != null) {
+      return switch (c.kind) {
+        ZKind.anime => ProviderType.anime,
+        ZKind.movie || ZKind.tv => ProviderType.movie,
+        ZKind.manga => ProviderType.manga,
+        ZKind.novel => ProviderType.novel,
+      };
+    }
+  }
+  if (sourceId == 'stremio' ||
+      sourceId.startsWith('stremio:') ||
+      isNuvioId(sourceId)) {
+    return ProviderType.movie;
+  }
+  if (sourceId == ZmodeIds.sourceId) return null;
+  return sourceTypeOf(sourceId);
+}
+
 /// Same resolution as [sourceTypeOf], but reads a precomputed id->type map
 /// (see [ProviderRegistry.typeMapOf]) instead of hitting the registry per
 /// call. Used by callers that resolve many ids in one pass — the repo

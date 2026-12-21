@@ -1,0 +1,49 @@
+name: Build & Test Android APK
+
+on:
+  push:
+    branches: ["feat/discord-section-badge"]
+  workflow_dispatch:
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.44.7"
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze Discord & integration changes
+        run: |
+          flutter analyze lib/core/discord lib/features/settings/discord_settings_screen.dart test/core/discord test/features/settings/discord_settings_screen_test.dart test/features/player/phone_discord_presence_test.dart
+          flutter analyze --no-fatal-infos lib/core/ui/source_switcher.dart lib/features/detail/detail_screen.dart lib/features/home/home_screen.dart lib/features/home/home_screen_tv.dart lib/features/home/search_screen.dart lib/features/history/history_screen.dart lib/features/downloads/downloads_screen.dart lib/features/player lib/features/settings/settings_search_index.dart
+
+      - name: Run Discord & player presence tests
+        run: flutter test test/core/discord test/features/settings/discord_settings_screen_test.dart test/features/player/phone_discord_presence_test.dart
+
+      - name: Build arm64-v8a release APK (debug-signed)
+        env:
+          ZANGETSU_NO_DISCORD: "1"
+        run: flutter build apk --release --target-platform android-arm64
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: zangetsu-discord-section-arm64
+          path: build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 14

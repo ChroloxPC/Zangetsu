@@ -172,6 +172,7 @@ Join the <a href="https://discord.gg/hey6vz9kg6">Discord server</a> or open an <
 - **User Responsibility** — Users are solely responsible for how they use the app and any third-party services or extensions they choose to interact with, and must comply with all applicable laws, copyright, and intellectual property rights.
 - **No Liability** — The developer of Zangetsu disclaims all liability for misuse, legal issues, or violations arising from user actions. Legal concerns related to third-party services or extensions must be directed to their creators, not Zangetsu.
 - **Services** — Zangetsu integrates only with official APIs of supported services. Third-party extensions are the responsibility of their creators, not the Zangetsu developer.
+- **Discord Rich Presence** — Section-aware Discord Rich Presence reuses official Discord application IDs (Crunchyroll for Anime, Netflix for Movies & TV) so Discord renders their native header icon; reusing other apps' Discord application IDs for their icon/badge is outside Discord's intended use of the API.
 
 ---
 

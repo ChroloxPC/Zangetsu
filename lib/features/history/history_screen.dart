@@ -12,6 +12,7 @@ import '../../core/models/episode.dart';
 import '../../core/models/media_detail.dart';
 import '../../core/models/media_item.dart';
 import '../../core/models/provider_info.dart';
+import '../../core/ui/source_switcher.dart' show discordMediaTypeForSource;
 import '../../core/playback/my_list.dart';
 import '../../core/playback/playback_prefs.dart';
 import '../../core/playback/resume_store.dart';
@@ -229,6 +230,11 @@ class _HistoryScreenState extends State<HistoryScreen>
           category: e.category,
           malId: e.malId,
           scrobbleTitle: e.malId != null ? e.showTitle : null,
+          mediaType: discordMediaTypeForSource(
+            e.sourceId,
+            showUrl: e.showUrl,
+            malId: e.malId,
+          ),
         ),
       ),
     );

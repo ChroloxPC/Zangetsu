@@ -15,7 +15,8 @@ import '../../core/app_mode.dart';
 import '../../core/di/injector.dart';
 import '../../core/discord/discord_presence.dart';
 import '../../core/discord/discord_rpc.dart';
-import '../../core/share/share_link.dart';
+import '../../core/models/episode.dart';
+import '../../core/models/provider_info.dart';
 import '../../core/logging/app_logger.dart';
 import '../../core/metadata/episode_metadata_service.dart';
 import '../../core/tracker/tracker_hub.dart';
@@ -282,6 +283,8 @@ class PlayerCubit extends Cubit<PlayerState> {
     this.tmdbId,
     this.tmdbIsTv = false,
     this.imdbId,
+    this.mediaType,
+    this.isMovie = false,
     this.peek = false,
     this.availableCategories = const [],
     this.initialResume = Duration.zero,
@@ -352,6 +355,8 @@ class PlayerCubit extends Cubit<PlayerState> {
 
   /// IMDb id (movies/series) for Simkl tracking when no TMDB id is exposed.
   final String? imdbId;
+  final ProviderType? mediaType;
+  final bool isMovie;
 
   /// Episode indices already scrobbled this session (fire once per episode).
   final Set<int> _scrobbled = {};
@@ -4316,8 +4321,20 @@ class PlayerCubit extends Cubit<PlayerState> {
         !sl.isRegistered<DiscordRpc>()) {
       return;
     }
+    final section = resolveDiscordSection(
+      type: mediaType,
+      showUrl: showUrl,
+      malId: malId,
+      scrobbleTitle: scrobbleTitle,
+      tmdbId: tmdbId,
+      imdbId: imdbId,
+      tmdbIsTv: tmdbIsTv,
+      isMovie: isMovie,
+      sourceId: sourceId,
+    );
     unawaited(
       sl<DiscordRpc>().setWatching(
+        section: section,
         title: discordTitle,
         episodeLabel: discordEpisodeLabel(
           currentEpisode,
@@ -4327,18 +4344,8 @@ class PlayerCubit extends Cubit<PlayerState> {
         position: _lastPos,
         duration: _lastDur,
         playing: !_discordPaused,
-        // Friend tapping "Open in Zangetsu" lands on this exact title (or the
-        // install page without the app). Same anime/movie call as episode
-        // enrichment so the link's type hint matches.
-        openUrl: ShareLink.watchUrl(
-          sourceId: sourceId,
-          url: showUrl,
-          title: discordTitle,
-          type: (scrobbleTitle != null || malId != null)
-              ? ProviderType.anime
-              : ProviderType.movie,
-          cover: cover,
-        ),
+        isMovie: isMovie,
+        isTv: tmdbIsTv || (!isMovie && episodes.length > 1),
       ),
     );
   }

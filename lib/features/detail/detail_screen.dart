@@ -64,6 +64,7 @@ import '../../core/ui/jump_prompt.dart';
 import '../../core/app_mode.dart';
 import '../../core/cache/app_image_cache.dart';
 import '../../core/di/injector.dart';
+import '../../core/discord/discord_presence.dart';
 import '../../core/discord/discord_rpc.dart';
 import '../../core/mihon/mihon_extension_service.dart';
 import '../../core/mangayomi/mangayomi_cloudflare.dart';
@@ -768,6 +769,15 @@ class _DetailViewState extends State<_DetailView>
       sl<DiscordRpc>().setBrowsing(
         title: widget.item.title,
         posterUrl: widget.item.cover,
+        section: resolveDiscordSection(
+          type: widget.item.type,
+          showUrl: widget.item.url,
+          malId: widget.item.malId,
+          tmdbId: widget.item.tmdbId,
+          imdbId: widget.item.imdbId,
+          tmdbIsTv: widget.item.tmdbIsTv,
+          sourceId: widget.item.sourceId,
+        ),
       );
     }
   }
@@ -2059,6 +2069,9 @@ class _DetailViewState extends State<_DetailView>
               tmdbId: detail.tmdbId ?? widget.item.tmdbId,
               tmdbIsTv: detail.tmdbIsTv,
               imdbId: detail.imdbId ?? widget.item.imdbId,
+              mediaType: (scrobbleTitle != null || malId != null)
+                  ? ProviderType.anime
+                  : detail.type,
               availableCategories: availableCategories,
               peek: peek,
               isMovie: detail.isFilm,

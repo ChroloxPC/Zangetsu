@@ -65,6 +65,7 @@ class TvAvNativePlayer {
   static String? _skipImdbId;
   static int? _skipTmdbId;
   static bool _skipIsTv = false;
+  static ProviderType? _mediaType;
   static TvPlaybackTracker? _tracker;
   static List<SubtitleSearchResult> _subResults = const [];
   static String _category = 'sub';
@@ -105,6 +106,7 @@ class TvAvNativePlayer {
     int? tmdbId,
     bool tmdbIsTv = false,
     String? imdbId,
+    ProviderType? mediaType,
   }) async {
     if (!Platform.isIOS) return false;
     if (startIndex < 0 || startIndex >= episodes.length) return false;
@@ -129,6 +131,7 @@ class TvAvNativePlayer {
     _skipImdbId = imdbId;
     _skipTmdbId = tmdbId;
     _skipIsTv = tmdbIsTv;
+    _mediaType = mediaType;
     _category = category;
     _resume = resume;
     _tracker = TvPlaybackTracker(
@@ -769,14 +772,28 @@ class TvAvNativePlayer {
   }) {
     if (_showTitle.isEmpty || !sl.isRegistered<DiscordRpc>()) return;
     if (durationMs <= 0) return;
+    final section = resolveDiscordSection(
+      type: _mediaType,
+      showUrl: _showUrl,
+      malId: _malId,
+      scrobbleTitle: _skipTitle,
+      tmdbId: _skipTmdbId,
+      imdbId: _skipImdbId,
+      tmdbIsTv: _skipIsTv,
+      sourceId: _sourceId,
+    );
+    final isTv = _skipIsTv || _episodes.length > 1;
     unawaited(
       sl<DiscordRpc>().setWatching(
+        section: section,
         title: _showTitle,
         episodeLabel: discordEpisodeLabel(ep),
         posterUrl: _cover,
         position: Duration(milliseconds: positionMs),
         duration: Duration(milliseconds: durationMs),
         playing: playing,
+        isMovie: !isTv,
+        isTv: isTv,
       ),
     );
   }

@@ -809,6 +809,7 @@ class _SearchViewState extends State<_SearchView>
           category: category,
           malId: item.malId,
           scrobbleTitle: item.type == ProviderType.anime ? item.title : null,
+          mediaType: item.type,
         ),
       ),
     );

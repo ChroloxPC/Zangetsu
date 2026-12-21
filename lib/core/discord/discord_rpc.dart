@@ -52,6 +52,7 @@ class DiscordRpc {
   String? _accessToken;
   bool _enabled = false;
   bool _foreground = true;
+  bool _nativeSdkUnavailable = false;
   DiscordActivity? _current;
   int _presenceRevision = 0;
   final Map<String, String> _assetCache = {}; // posterUrl -> "mp:..." key
@@ -432,7 +433,16 @@ class DiscordRpc {
   String get largeImageSrc =>
       _box.get('largeImage', defaultValue: 'poster') as String;
   String get smallImageSrc =>
-      _box.get('smallImage', defaultValue: 'logo') as String;
+      _box.get('smallImage', defaultValue: '') as String;
+  String get smallImageUrl {
+    final stored = (_box.get('smallImageUrl', defaultValue: '') as String).trim();
+    if (stored.isNotEmpty) return stored;
+    // Legacy compatibility if a raw URL was written to `smallImage`.
+    final legacy = smallImageSrc.trim();
+    return legacy.startsWith('http://') || legacy.startsWith('https://')
+        ? legacy
+        : '';
+  }
   bool get showPresenceButton =>
       _box.get('showButton', defaultValue: true) as bool;
   String get presenceButtonLabel =>
@@ -449,6 +459,43 @@ class DiscordRpc {
     if (key == 'presenceStatus' && _canRun) _queuePresenceSend();
   }
 
+  /// Validate and save a custom small image URL (or empty to clear).
+  Future<void> setSmallImageUrl(String url) async {
+    final trimmed = url.trim();
+    if (trimmed.isNotEmpty && !isValidImageUrl(trimmed)) {
+      throw ArgumentError.value(url, 'smallImageUrl', 'Must be an http/https URL');
+    }
+    await _box.put('smallImageUrl', trimmed);
+    if (_canRun && _current != null) {
+      final resolved = trimmed.isEmpty ? null : await _resolveSmall(trimmed);
+      final current = _current;
+      if (current != null) {
+        _current = DiscordActivity(
+          applicationId: current.applicationId,
+          name: current.name,
+          type: current.type,
+          details: current.details,
+          state: current.state,
+          largeImage: current.largeImage,
+          largeText: current.largeText,
+          smallImage: resolved,
+          smallText: null,
+          startMs: current.startMs,
+          endMs: current.endMs,
+          buttons: current.buttons,
+        );
+        _queuePresenceSend();
+      }
+    }
+  }
+
+  static bool isValidImageUrl(String url) {
+    final uri = Uri.tryParse(url.trim());
+    return uri != null &&
+        (uri.scheme == 'http' || uri.scheme == 'https') &&
+        uri.host.isNotEmpty;
+  }
+
   Future<void> setWatching({
     required String title,
     String? episodeLabel,
@@ -456,14 +503,19 @@ class DiscordRpc {
     Duration position = Duration.zero,
     Duration duration = Duration.zero,
     bool playing = true,
-    // https open link for the "Open in Zangetsu" button (ShareLink.watchUrl).
-    // Null omits the button — same payload as before.
     String? openUrl,
+    DiscordSection? section,
+    bool isMovie = false,
+    bool isTv = false,
   }) async {
     if (!_allowed) {
       return;
     }
     if (!playing && !showWhenPaused) {
+      clear();
+      return;
+    }
+    if (section == null) {
       clear();
       return;
     }
@@ -475,49 +527,32 @@ class DiscordRpc {
       playing: playing,
     );
     final large = await _resolveLarge(posterUrl);
-    final logo = await _appLogoKey();
+    final small = await _resolveSmall(smallImageUrl);
     if (revision != _presenceRevision || !_allowed) return;
-    final details = (episodeLabel == null && detailsSrc == 'episode')
-        ? null
-        : discordSourceLine(
-            detailsSrc,
-            title: title,
-            episode: episodeLabel,
-            appText: DiscordConfig.appName,
-          );
-    var buttonLabel = presenceButtonLabel;
-    if (buttonLabel.isEmpty) buttonLabel = 'Open in Zangetsu';
-    _current = DiscordActivity(
-      name: discordSourceLine(
-        nameSrc,
-        title: title,
-        episode: episodeLabel,
-        appText: DiscordConfig.appName,
-      ),
-      type: 3, // Watching
-      details: details,
-      state: discordSourceLine(
-        stateSrc,
-        title: title,
-        episode: episodeLabel,
-        appText: 'on ${DiscordConfig.appName}',
-      ),
-      largeImage: large,
-      largeText: title,
-      smallImage: smallImageSrc == 'logo' && large != null ? logo : null,
-      smallText: 'Watching on ${DiscordConfig.appName}',
-      startMs: ts.startMs,
-      endMs: ts.endMs,
-      buttons: showPresenceButton && openUrl != null
-          ? [(label: buttonLabel, url: openUrl)]
-          : const [],
+    final next = DiscordPresenceService.buildWatching(
+      section: section,
+      title: title,
+      subtitle: episodeLabel,
+      startedAt: ts.startMs,
+      endsAt: ts.endMs,
+      image: large,
+      smallImage: small,
+      showButton: showPresenceButton,
+      isMovie: isMovie,
+      isTv: isTv,
     );
+    if (next == null) {
+      clear();
+      return;
+    }
+    _current = next;
     debugPrint(
-      '[discord] setWatching "$title" ${episodeLabel ?? ''} '
+      '[discord] setWatching section=${section.name} app=${next.name} '
+      '"$title" ${episodeLabel ?? ''} '
       'playing=$playing pos=${position.inSeconds}s dur=${duration.inSeconds}s '
       'bar=${ts.startMs != null && ts.endMs != null}'
       '${duration <= Duration.zero ? " (end=null until duration known)" : ""} '
-      'openUrl=${openUrl != null} '
+      'button=${next.buttons.isNotEmpty} '
       'gateway=${_gateway != null} readySend=$_canRun',
     );
     if (_canRun) {
@@ -527,29 +562,38 @@ class DiscordRpc {
     }
   }
 
-  Future<void> setBrowsing({String? title, String? posterUrl}) async {
+  Future<void> setBrowsing({
+    String? title,
+    String? posterUrl,
+    DiscordSection? section,
+  }) async {
     if (!_allowed) {
       debugPrint('[discord] setBrowsing skipped ($_skipReason)');
+      return;
+    }
+    if (!browsingShowsTitle || title == null || title.isEmpty || section == null) {
+      clear();
       return;
     }
     _cancelScheduledClear();
     final revision = ++_presenceRevision;
     final large = await _resolveLarge(posterUrl);
-    final logo = await _appLogoKey();
+    final small = await _resolveSmall(smallImageUrl);
     if (revision != _presenceRevision || !_allowed) return;
-    _current = DiscordActivity(
-      name: DiscordConfig.appName,
-      type: 0, // Playing → "Playing Zangetsu"
-      details: (browsingShowsTitle && title != null)
-          ? 'Looking at $title'
-          : 'Browsing',
-      largeImage: large,
-      largeText: title ?? DiscordConfig.appName,
-      smallImage: smallImageSrc == 'logo' && large != null ? logo : null,
+    final next = DiscordPresenceService.buildBrowsing(
+      section: section,
+      title: title,
+      image: large,
+      smallImage: small,
     );
+    if (next == null) {
+      clear();
+      return;
+    }
+    _current = next;
     debugPrint(
-      '[discord] setBrowsing ${title ?? "(app)"} image=${_current!.largeImage} '
-      'gateway=${_gateway != null} send=$_canRun',
+      '[discord] setBrowsing section=${section.name} $title '
+      'image=${_current!.largeImage} gateway=${_gateway != null} send=$_canRun',
     );
     if (_canRun) {
       _queuePresenceSend();
@@ -600,6 +644,9 @@ class DiscordRpc {
   }
 
   // ── Internals ───────────────────────────────────────────────────────────
+  bool get _usingNativeSdk =>
+      supportsNativeDiscordPresence && !_nativeSdkUnavailable;
+
   Future<void> _connect() async {
     if (_gateway != null) {
       debugPrint(
@@ -614,13 +661,31 @@ class DiscordRpc {
       debugPrint('[discord] connect skipped (no valid token)');
       return;
     }
-    debugPrint('[discord] connecting gateway');
+    debugPrint('[discord] connecting gateway (nativeSdk=$_usingNativeSdk)');
     _gateway =
-        (supportsNativeDiscordPresence
-              ? DiscordSdkGateway(token, onAuthFailure: _onAuthFailure)
+        (_usingNativeSdk
+              ? DiscordSdkGateway(
+                  token,
+                  onAuthFailure: _onAuthFailure,
+                  onUnavailable: _onNativeSdkUnavailable,
+                )
               : DiscordGateway('Bearer $token', onAuthFailure: _onAuthFailure))
           ..connect();
     _gateway!.setPresence(_current, status: presenceStatus);
+  }
+
+  /// CI/FOSS builds compiled with `ZANGETSU_NO_DISCORD=1` omit the native AAR,
+  /// so fall back to the WebSocket gateway transport automatically.
+  Future<void> _onNativeSdkUnavailable() async {
+    if (_nativeSdkUnavailable) return;
+    _nativeSdkUnavailable = true;
+    debugPrint(
+      '[discord] native SDK unavailable — falling back to WebSocket gateway',
+    );
+    final stale = _gateway;
+    _gateway = null;
+    if (stale != null) await stale.close();
+    if (_canRun) await _connect();
   }
 
   /// Gateway rejected the session (op 9): refresh once and resume on the same
@@ -648,28 +713,27 @@ class DiscordRpc {
     await g.clearThenClose();
   }
 
-  /// Large image per the user's choice: the poster via external-assets, the
-  /// app logo, or nothing. Unconfigured values fall back to the old behavior
-  /// (poster, else logo) so an update never blanks existing presence.
+  /// Large image per the user's choice: the real poster URL via
+  /// external-assets, or nothing. Never fakes the section badge or falls back
+  /// to a Zangetsu logo.
   Future<String?> _resolveLarge(String? posterUrl) async {
     final src = largeImageSrc;
-    if (src == 'off') return null;
-    if (src == 'logo' || posterUrl == null) return _appLogoKey();
-    return await _externalAsset(posterUrl) ?? await _appLogoKey();
+    if (src == 'off' || posterUrl == null || posterUrl.isEmpty) return null;
+    return _externalAsset(posterUrl);
   }
 
-  /// App logo as a Discord-displayable image key (proxied URL, not the
-  /// named `logo` portal asset — that one isn't uploaded, so Discord shows ?).
-  Future<String> _appLogoKey() async {
-    final key = await _externalAsset(DiscordConfig.appLogoUrl);
-    return key ?? DiscordConfig.appLogoUrl;
+  /// Optional custom small image URL configured by the user. Empty by default.
+  Future<String?> _resolveSmall(String? url) async {
+    if (url == null || url.isEmpty || !isValidImageUrl(url)) return null;
+    return _externalAsset(url);
   }
 
   /// Convert a poster URL into a Discord-displayable `mp:external/...` key via
   /// the external-assets API (so the real cover shows). Cached per URL.
   Future<String?> _externalAsset(String url) async {
-    // The native SDK resolves artwork URLs itself.
-    if (supportsNativeDiscordPresence) return url;
+    // The native SDK resolves artwork URLs itself; the WebSocket gateway needs
+    // mp:external/... keys.
+    if (_usingNativeSdk) return url;
     final cached = _assetCache[url];
     if (cached != null) return cached;
     final token = await getValidAccessToken();

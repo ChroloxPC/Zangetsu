@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 
 import '../../core/di/injector.dart';
 import '../../core/discord/discord_config.dart';
-import '../../core/discord/discord_presence.dart';
 import '../../core/discord/discord_rpc.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
@@ -175,6 +174,7 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
                 SettingsCard(
                   children: [
                     _statusRow(),
+                    _smallImageRow(),
                     _switchRow(
                       icon: Icons.pause_circle_outline_rounded,
                       searchId: 'presenceShowWhenPaused',
@@ -250,6 +250,92 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
       AppColors.textSecondary,
     ),
   ];
+
+  SettingsTile _smallImageRow() {
+    final current = _rpc.smallImageUrl;
+    return SettingsTile(
+      icon: Icons.image_outlined,
+      searchId: 'presenceSmallImageUrl',
+      title: context.l10n.presenceSmallImage,
+      subtitle: current.isNotEmpty ? current : context.l10n.none,
+      onTap: _editSmallImageUrl,
+    );
+  }
+
+  Future<void> _editSmallImageUrl() async {
+    final controller = TextEditingController(text: _rpc.smallImageUrl);
+    String? errorText;
+    StateSetter? refreshDialog;
+    try {
+      final result = await AppDialog.show<String>(
+        context,
+        title: context.l10n.presenceSmallImage,
+        body: StatefulBuilder(
+          builder: (dialogContext, setDialogState) {
+            refreshDialog = setDialogState;
+            final mobile = useMobileSettings;
+            final primary = mobile
+                ? Theme.of(dialogContext).colorScheme.onSurface
+                : AppColors.textPrimary;
+            return TextField(
+              controller: controller,
+              autofocus: true,
+              keyboardType: TextInputType.url,
+              style: AppText.body.copyWith(color: primary),
+              decoration: InputDecoration(
+                hintText: 'https://example.com/icon.png',
+                errorText: errorText,
+              ),
+              onChanged: (_) {
+                if (errorText != null) setDialogState(() => errorText = null);
+              },
+              onSubmitted: (raw) {
+                final trimmed = raw.trim();
+                if (trimmed.isNotEmpty && !DiscordRpc.isValidImageUrl(trimmed)) {
+                  setDialogState(() {
+                    errorText = 'Enter a valid http:// or https:// image URL';
+                  });
+                  return;
+                }
+                Navigator.of(context, rootNavigator: true).pop(trimmed);
+              },
+            );
+          },
+        ),
+        actions: [
+          if (_rpc.smallImageUrl.isNotEmpty)
+            TvAlertAction(
+              label: context.l10n.clear,
+              destructive: true,
+              onTap: () => Navigator.of(context, rootNavigator: true).pop(''),
+            ),
+          TvAlertAction(
+            label: context.l10n.cancel,
+            onTap: () => Navigator.of(context, rootNavigator: true).pop(),
+          ),
+          TvAlertAction(
+            label: context.l10n.save,
+            primary: true,
+            onTap: () {
+              final trimmed = controller.text.trim();
+              if (trimmed.isNotEmpty && !DiscordRpc.isValidImageUrl(trimmed)) {
+                refreshDialog?.call(() {
+                  errorText = 'Enter a valid http:// or https:// image URL';
+                });
+                return;
+              }
+              Navigator.of(context, rootNavigator: true).pop(trimmed);
+            },
+          ),
+        ],
+      );
+      if (result == null || result == _rpc.smallImageUrl) return;
+      await _rpc.setSmallImageUrl(result);
+      if (mounted) setState(() {});
+    } finally {
+      controller.dispose();
+    }
+  }
 
   SettingsTile _statusRow() {
     final option = _statusOptions.firstWhere(
@@ -390,6 +476,8 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
   Widget _preview() {
     const title = 'BLEACH: Thousand-Year Blood War';
     const episode = 'Episode 1 · The Blood Warfare';
+    final sectionApp = DiscordConfig.appForSection(DiscordSection.anime)!;
+    final smallUrl = _rpc.smallImageUrl;
     return Builder(
       builder: (context) {
         final mobile = useMobileSettings;
@@ -415,11 +503,34 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    'Watching ${discordSourceLine(_rpc.nameSrc, title: title, episode: episode, appText: DiscordConfig.appName)}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppText.body.copyWith(color: primary),
+                  Row(
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(5),
+                        child: SizedCachedImage(
+                          imageUrl: sectionApp.iconUrl,
+                          cacheManager: AppImageCache.manager,
+                          width: 20,
+                          height: 20,
+                          fit: BoxFit.cover,
+                          fadeInDuration: Duration.zero,
+                          errorWidget: (_, error, stackTrace) => Icon(
+                            Icons.play_circle_outline_rounded,
+                            size: 18,
+                            color: secondary,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Watching ${sectionApp.name}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppText.body.copyWith(color: primary),
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 18),
                   Row(
@@ -453,25 +564,38 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
                                     ),
                               ),
                             ),
-                            Positioned(
-                              right: 0,
-                              bottom: 0,
-                              child: Container(
-                                padding: const EdgeInsets.all(2),
-                                decoration: BoxDecoration(
-                                  color: cardBg,
-                                  shape: BoxShape.circle,
-                                ),
-                                child: ClipOval(
-                                  child: Image.asset(
-                                    'assets/icon/app_icon.png',
-                                    width: 28,
-                                    height: 28,
-                                    excludeFromSemantics: true,
+                            if (smallUrl.isNotEmpty)
+                              Positioned(
+                                right: 0,
+                                bottom: 0,
+                                child: Container(
+                                  padding: const EdgeInsets.all(2),
+                                  decoration: BoxDecoration(
+                                    color: cardBg,
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: ClipOval(
+                                    child: SizedCachedImage(
+                                      imageUrl: smallUrl,
+                                      cacheManager: AppImageCache.manager,
+                                      width: 28,
+                                      height: 28,
+                                      fit: BoxFit.cover,
+                                      fadeInDuration: Duration.zero,
+                                      errorWidget: (_, error, stackTrace) =>
+                                          SizedBox(
+                                            width: 28,
+                                            height: 28,
+                                            child: Icon(
+                                              Icons.image_not_supported_outlined,
+                                              size: 16,
+                                              color: secondary,
+                                            ),
+                                          ),
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
                           ],
                         ),
                       ),
@@ -481,12 +605,7 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              discordSourceLine(
-                                _rpc.detailsSrc,
-                                title: title,
-                                episode: episode,
-                                appText: DiscordConfig.appName,
-                              ),
+                              title,
                               style: AppText.headline.copyWith(
                                 height: 1.3,
                                 color: primary,
@@ -494,12 +613,7 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
                             ),
                             const SizedBox(height: 6),
                             Text(
-                              discordSourceLine(
-                                _rpc.stateSrc,
-                                title: title,
-                                episode: episode,
-                                appText: 'on ${DiscordConfig.appName}',
-                              ),
+                              episode,
                               style: AppText.body.copyWith(
                                 fontSize: 13,
                                 color: secondary,
@@ -544,7 +658,7 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Text(
-                      context.l10n.presenceButtonLabelHint,
+                      sectionApp.buttonLabel,
                       textAlign: TextAlign.center,
                       style: AppText.body.copyWith(
                         color: secondary,

@@ -243,6 +243,15 @@ class _DetailScreenTvState extends State<DetailScreenTv> {
       sl<DiscordRpc>().setBrowsing(
         title: widget.item.title,
         posterUrl: widget.item.cover,
+        section: resolveDiscordSection(
+          type: widget.item.type,
+          showUrl: widget.item.url,
+          malId: widget.item.malId,
+          tmdbId: widget.item.tmdbId,
+          imdbId: widget.item.imdbId,
+          tmdbIsTv: widget.item.tmdbIsTv,
+          sourceId: widget.item.sourceId,
+        ),
       );
     }
   }
@@ -537,6 +546,11 @@ class _DetailScreenTvState extends State<DetailScreenTv> {
       tmdbId: detail.tmdbId ?? widget.item.tmdbId,
       tmdbIsTv: detail.tmdbIsTv,
       imdbId: detail.imdbId ?? widget.item.imdbId,
+      mediaType: (detail.type == ProviderType.anime ||
+              detail.malId != null ||
+              widget.item.malId != null)
+          ? ProviderType.anime
+          : detail.type,
       listItem: widget.item,
       synopsis: detail.description,
       year: detail.year,

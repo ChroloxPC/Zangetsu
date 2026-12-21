@@ -264,6 +264,7 @@ class PlayerScreen extends StatefulWidget {
     this.tmdbId,
     this.tmdbIsTv = false,
     this.imdbId,
+    this.mediaType,
     this.peek = false,
     this.availableCategories = const [],
     this.joinRoomCode,
@@ -373,6 +374,7 @@ class PlayerScreen extends StatefulWidget {
 
   /// IMDb id (movies/series) for Simkl tracking when no TMDB id is exposed.
   final String? imdbId;
+  final ProviderType? mediaType;
 
   /// Sub/Dub categories this title offers. When length <= 1 the player hides
   /// the Version (Sub/Dub) section. Switching re-resolves the current episode
@@ -496,6 +498,8 @@ class _PlayerEngineHostState extends State<PlayerScreen> {
       tmdbId: widget.tmdbId,
       tmdbIsTv: widget.tmdbIsTv,
       imdbId: widget.imdbId,
+      mediaType: widget.mediaType,
+      isMovie: widget.isMovie,
       peek: widget.peek,
       availableCategories: widget.availableCategories,
       joinRoomCode: widget.joinRoomCode,
@@ -1854,6 +1858,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         tmdbId: widget.tmdbId,
         tmdbIsTv: widget.tmdbIsTv,
         imdbId: widget.imdbId,
+        mediaType: widget.mediaType,
         isMovie: widget.isMovie,
         // Passed untoggled: the handler yields torrents to mpv even with the
         // auto-switch toggle off (native can never play them); everything
@@ -2242,6 +2247,8 @@ class _PlayerScreenState extends State<PlayerScreen>
       tmdbId: widget.tmdbId,
       tmdbIsTv: widget.tmdbIsTv,
       imdbId: widget.imdbId,
+      mediaType: widget.mediaType,
+      isMovie: widget.isMovie,
       peek: widget.peek,
       availableCategories: widget.availableCategories,
       initialResume: widget.resumePosition,

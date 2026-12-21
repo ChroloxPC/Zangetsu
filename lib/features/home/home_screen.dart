@@ -807,6 +807,7 @@ class _HomeViewState extends State<_HomeView>
           scrobbleTitle: item.type == ProviderType.anime ? item.title : null,
           tmdbId: item.tmdbId,
           tmdbIsTv: item.tmdbIsTv,
+          mediaType: item.type,
         ),
       ),
     );
@@ -894,6 +895,11 @@ class _HomeViewState extends State<_HomeView>
           category: e.category,
           malId: e.malId,
           scrobbleTitle: e.malId != null ? e.showTitle : null,
+          mediaType: discordMediaTypeForSource(
+            e.sourceId,
+            showUrl: e.showUrl,
+            malId: e.malId,
+          ),
         ),
       ),
     );

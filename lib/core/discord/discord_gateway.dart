@@ -32,6 +32,7 @@ class DiscordGateway {
   /// Latest presence to (re)apply once READY / after a reconnect. null = clear.
   DiscordActivity? _pending;
   String _pendingStatus = 'online';
+  String? _lastSentAppId;
 
   void connect() {
     _closed = false;
@@ -144,15 +145,22 @@ class DiscordGateway {
   }
 
   void _sendPresence(DiscordActivity? a, String status) {
+    final appId = a?.applicationId ?? DiscordConfig.applicationId;
+    if (a != null && _lastSentAppId != null && _lastSentAppId != appId) {
+      debugPrint(
+        '[discord] switching gateway section appId $_lastSentAppId -> $appId',
+      );
+    }
+    _lastSentAppId = a == null ? null : appId;
     debugPrint(
       a == null
           ? '[discord] sending presence clear'
-          : '[discord] sending presence type=${a.type} name="${a.name}" '
+          : '[discord] sending presence appId=$appId type=${a.type} name="${a.name}" '
               'details=${a.details} start=${a.startMs} end=${a.endMs}',
     );
     _send({
       'op': 3,
-      'd': discordPresenceUpdate(a, DiscordConfig.applicationId, status: status),
+      'd': discordPresenceUpdate(a, appId, status: status),
     });
   }
 

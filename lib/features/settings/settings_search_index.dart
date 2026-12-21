@@ -689,6 +689,7 @@ Iterable<MobileSettingsResult> mobileSettingsLeaves(
     'connectDiscord' => !discordConnected,
     'richPresence' ||
     'discordOnlineStatus' ||
+    'presenceSmallImageUrl' ||
     'presenceShowWhenPaused' ||
     'presenceBrowsingTitle' ||
     'disconnect' => discordConnected,
@@ -1206,6 +1207,7 @@ List<_MobileLeafGroup> _mobileLeafGroups(AppLocalizations l) => [
       ('connectDiscord', l.connectDiscord, ''),
       ('richPresence', l.richPresence, ''),
       ('discordOnlineStatus', l.discordOnlineStatus, ''),
+      ('presenceSmallImageUrl', l.presenceSmallImage, ''),
       ('presenceShowWhenPaused', l.presenceShowWhenPaused, ''),
       ('presenceBrowsingTitle', l.presenceBrowsingTitle, ''),
       ('disconnect', l.disconnect, ''),

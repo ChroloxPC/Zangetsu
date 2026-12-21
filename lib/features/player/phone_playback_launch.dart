@@ -27,7 +27,6 @@ import '../downloads/episode_download_source_sheet.dart'
 import '../../core/repository/catalogue_repository.dart';
 import '../../core/discord/discord_rpc.dart';
 import '../../core/discord/discord_presence.dart';
-import '../../core/share/share_link.dart';
 import '../../core/models/provider_info.dart';
 import '../../core/models/episode.dart';
 import '../../core/models/episode_title.dart' show episodeNumberInt;
@@ -564,6 +563,7 @@ Future<bool> launchPhonePlayback({
   int? tmdbId,
   bool tmdbIsTv = false,
   String? imdbId,
+  ProviderType? mediaType,
   bool isMovie = false,
   PlayerEngineFallback? engineFallback,
   void Function(PhonePlaybackFailure)? onEngineFallback,
@@ -601,6 +601,7 @@ Future<bool> launchPhonePlayback({
     tmdbId: tmdbId,
     tmdbIsTv: tmdbIsTv,
     imdbId: imdbId,
+    mediaType: mediaType,
     isMovie: isMovie,
     engineFallback: engineFallback,
     onEngineFallback: onEngineFallback,
@@ -839,6 +840,7 @@ class PhoneNativePlayer {
   static int? _tmdbId;
   static bool _tmdbIsTv = false;
   static String? _imdbId;
+  static ProviderType? _mediaType;
   static String _category = 'sub';
   static List<String> _availableCategories = const [];
   static int _sessionId = 0;
@@ -932,6 +934,7 @@ class PhoneNativePlayer {
     int? tmdbId,
     bool tmdbIsTv = false,
     String? imdbId,
+    ProviderType? mediaType,
     bool isMovie = false,
     PlayerEngineFallback? engineFallback,
     void Function(PhonePlaybackFailure)? onEngineFallback,
@@ -978,6 +981,7 @@ class PhoneNativePlayer {
     _tmdbId = tmdbId;
     _tmdbIsTv = tmdbIsTv;
     _imdbId = imdbId;
+    _mediaType = mediaType;
     _category = category;
     _availableCategories = availableCategories;
     _showDescription = showDescription;
@@ -2403,8 +2407,20 @@ class PhoneNativePlayer {
         title.isEmpty) {
       return;
     }
+    final section = resolveDiscordSection(
+      type: _mediaType,
+      showUrl: _showUrl,
+      malId: _malId,
+      scrobbleTitle: _scrobbleTitle,
+      tmdbId: _tmdbId,
+      imdbId: _imdbId,
+      tmdbIsTv: _tmdbIsTv,
+      isMovie: _isMovie,
+      sourceId: _sourceId,
+    );
     unawaited(
       sl<DiscordRpc>().setWatching(
+        section: section,
         title: title,
         episodeLabel: discordEpisodeLabel(
           _episodes[index],
@@ -2419,15 +2435,8 @@ class PhoneNativePlayer {
         ),
         duration: Duration(milliseconds: duration),
         playing: args['playing'] == true,
-        openUrl: ShareLink.watchUrl(
-          sourceId: _sourceId,
-          url: _showUrl,
-          title: title,
-          type: (_scrobbleTitle != null || _malId != null)
-              ? ProviderType.anime
-              : ProviderType.movie,
-          cover: _cover,
-        ),
+        isMovie: _isMovie,
+        isTv: _tmdbIsTv || (!_isMovie && _episodes.length > 1),
       ),
     );
   }

@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:watch_app/core/discord/discord_config.dart';
 import 'package:watch_app/core/discord/discord_presence.dart';
 import 'package:watch_app/core/models/episode.dart';
+import 'package:watch_app/core/models/provider_info.dart';
 
 void main() {
   final now = DateTime.fromMillisecondsSinceEpoch(1_700_000_000_000);
@@ -71,36 +73,121 @@ void main() {
     });
   });
 
-  group('discordSourceLine', () {
-    test('title source renders the title', () {
+  group('resolveDiscordSection', () {
+    test('maps anime signals to DiscordSection.anime', () {
       expect(
-        discordSourceLine('title', title: 'Frieren', episode: 'Episode 4', appText: 'Zangetsu'),
-        'Frieren',
+        resolveDiscordSection(type: ProviderType.anime),
+        DiscordSection.anime,
+      );
+      expect(
+        resolveDiscordSection(malId: 52991),
+        DiscordSection.anime,
+      );
+      expect(
+        resolveDiscordSection(showUrl: 'zm://anime/al:154587'),
+        DiscordSection.anime,
       );
     });
 
-    test('episode source falls back to title without an episode', () {
+    test('maps movies & tv signals to DiscordSection.moviesTv', () {
       expect(
-        discordSourceLine('episode', title: 'Frieren', appText: 'Zangetsu'),
-        'Frieren',
+        resolveDiscordSection(type: ProviderType.movie),
+        DiscordSection.moviesTv,
       );
       expect(
-        discordSourceLine('episode', title: 'Frieren', episode: 'Episode 4', appText: 'Zangetsu'),
-        'Episode 4',
+        resolveDiscordSection(showUrl: 'zm://movie/tmdb:27205'),
+        DiscordSection.moviesTv,
+      );
+      expect(
+        resolveDiscordSection(showUrl: 'zm://tv/tmdb:1399'),
+        DiscordSection.moviesTv,
+      );
+      expect(
+        resolveDiscordSection(tmdbId: 27205, isMovie: true),
+        DiscordSection.moviesTv,
       );
     });
 
-    test('app source renders the per-line app text', () {
+    test('returns null for reading or unknown sections', () {
+      expect(resolveDiscordSection(type: ProviderType.manga), isNull);
+      expect(resolveDiscordSection(type: ProviderType.novel), isNull);
+      expect(resolveDiscordSection(showUrl: 'zm://manga/mal:1'), isNull);
+      expect(resolveDiscordSection(), isNull);
+    });
+  });
+
+  group('DiscordPresenceService', () {
+    test('Anime active emits Crunchyroll application_id and Watch in Crunchyroll link', () {
+      final activity = DiscordPresenceService.buildWatching(
+        section: DiscordSection.anime,
+        title: "Frieren: Beyond Journey's End",
+        subtitle: 'Season 1 · Episode 12',
+        startedAt: 100,
+        endsAt: 200,
+        image: 'https://example.com/frieren.jpg',
+      )!;
+      final json = activity.toJson();
+      expect(json['type'], 3);
+      expect(json['application_id'], DiscordConfig.animeApplicationId);
+      expect(json['name'], 'Crunchyroll');
+      expect(json['details'], "Frieren: Beyond Journey's End");
+      expect(json['state'], 'Season 1 · Episode 12');
+      expect(json['timestamps'], {'start': 100, 'end': 200});
+      expect(json['assets'], {
+        'large_image': 'https://example.com/frieren.jpg',
+        'large_text': "Frieren: Beyond Journey's End",
+      });
+      expect(json['buttons'], ['Watch in Crunchyroll']);
       expect(
-        discordSourceLine('app', title: 'Frieren', episode: 'Episode 4', appText: 'on Zangetsu'),
-        'on Zangetsu',
+        (json['metadata'] as Map)['button_urls'],
+        ["https://www.crunchyroll.com/search?q=Frieren%3A%20Beyond%20Journey's%20End"],
+      );
+      expect(json.toString().toLowerCase(), isNot(contains('zangetsu')));
+    });
+
+    test('Movies & TV active emits Netflix application_id and Watch in Netflix link', () {
+      final activity = DiscordPresenceService.buildWatching(
+        section: DiscordSection.moviesTv,
+        title: 'Inception (2010)',
+        isMovie: true,
+        startedAt: 100,
+        endsAt: 200,
+      )!;
+      final json = activity.toJson();
+      expect(json['type'], 3);
+      expect(json['application_id'], DiscordConfig.moviesApplicationId);
+      expect(json['name'], 'Netflix');
+      expect(json['details'], 'Inception (2010)');
+      expect(json['state'], 'Movie');
+      expect(json.containsKey('assets'), isFalse);
+      expect(json['buttons'], ['Watch in Netflix']);
+      expect(
+        (json['metadata'] as Map)['button_urls'],
+        ['https://www.netflix.com/search?q=Inception%20(2010)'],
       );
     });
 
-    test('unknown source falls back to the app text', () {
+    test('custom smallImage is included only when provided', () {
+      final activity = DiscordPresenceService.buildWatching(
+        section: DiscordSection.moviesTv,
+        title: 'Dark',
+        subtitle: 'Episode 1',
+        smallImage: 'https://example.com/badge.png',
+      )!;
+      final json = activity.toJson();
       expect(
-        discordSourceLine('x', title: 'Frieren', appText: 'Zangetsu'),
-        'Zangetsu',
+        (json['assets'] as Map)['small_image'],
+        'https://example.com/badge.png',
+      );
+    });
+
+    test('unknown section returns null so presence clears', () {
+      expect(
+        DiscordPresenceService.buildWatching(
+          section: null,
+          title: 'Unknown',
+        ),
+        isNull,
       );
     });
   });
@@ -108,32 +195,35 @@ void main() {
   group('DiscordActivity', () {
     test('watching payload uses type 3 and both timestamps', () {
       final json = DiscordActivity(
-        name: 'Frieren',
+        name: 'Crunchyroll',
+        applicationId: DiscordConfig.animeApplicationId,
         type: 3,
-        details: 'Episode 4',
+        details: 'Frieren',
+        state: 'Episode 4',
         startMs: 100,
         endMs: 200,
-      ).toJson('app');
+      ).toJson();
       expect(json['type'], 3);
-      expect(json['name'], 'Frieren');
+      expect(json['application_id'], DiscordConfig.animeApplicationId);
+      expect(json['name'], 'Crunchyroll');
       expect(json['timestamps'], {'start': 100, 'end': 200});
     });
 
     test('buttons render as labels plus metadata button_urls', () {
       final json = const DiscordActivity(
-        name: 'Frieren',
+        name: 'Netflix',
         type: 3,
-        buttons: [(label: 'Open in Zangetsu', url: 'https://zangetsu.online/open/?s=x')],
+        buttons: [(label: 'Watch in Netflix', url: 'https://www.netflix.com/search?q=Dark')],
       ).toJson('app');
-      expect(json['buttons'], ['Open in Zangetsu']);
+      expect(json['buttons'], ['Watch in Netflix']);
       expect(
         (json['metadata'] as Map)['button_urls'],
-        ['https://zangetsu.online/open/?s=x'],
+        ['https://www.netflix.com/search?q=Dark'],
       );
     });
 
     test('no buttons key when the list is empty', () {
-      final json = const DiscordActivity(name: 'Frieren', type: 3).toJson('app');
+      final json = const DiscordActivity(name: 'Netflix', type: 3).toJson('app');
       expect(json.containsKey('buttons'), isFalse);
       expect(json.containsKey('metadata'), isFalse);
     });
@@ -145,15 +235,21 @@ void main() {
       expect(payload['activities'], isEmpty);
     });
 
-    test('watching activity is wrapped as the sole presence', () {
-      const a = DiscordActivity(name: 'Frieren', type: 3);
-      final payload = discordPresenceUpdate(a, 'app');
+    test('watching activity prefers activity applicationId', () {
+      const a = DiscordActivity(
+        name: 'Crunchyroll',
+        applicationId: DiscordConfig.animeApplicationId,
+        type: 3,
+      );
+      final payload = discordPresenceUpdate(a, 'fallback');
       expect(payload['activities'], hasLength(1));
-      expect((payload['activities'] as List).single['type'], 3);
+      final activity = (payload['activities'] as List).single as Map;
+      expect(activity['type'], 3);
+      expect(activity['application_id'], DiscordConfig.animeApplicationId);
     });
 
     test('status override is carried on the payload', () {
-      const a = DiscordActivity(name: 'Frieren', type: 3);
+      const a = DiscordActivity(name: 'Netflix', type: 3);
       expect(discordPresenceUpdate(a, 'app')['status'], 'online');
       expect(
         discordPresenceUpdate(a, 'app', status: 'idle')['status'],

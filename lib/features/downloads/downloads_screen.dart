@@ -24,6 +24,7 @@ import '../../core/playback/watch_history.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../core/ui/floating_glass_header.dart';
+import '../../core/ui/source_switcher.dart' show discordMediaTypeForSource;
 import '../../core/ui/states.dart';
 import '../../core/ui/poster_card.dart' show posterGridColumns;
 import '../../l10n/l10n.dart';
@@ -934,6 +935,11 @@ Future<void> launchDownloadedEpisode(
       category: record.category,
       malId: record.malId,
       scrobbleTitle: scrobbleTitle,
+      mediaType: discordMediaTypeForSource(
+        record.sourceId,
+        showUrl: record.showUrl,
+        malId: record.malId,
+      ),
     );
     return;
   }
@@ -958,6 +964,11 @@ Future<void> launchDownloadedEpisode(
         category: record.category,
         malId: record.malId,
         scrobbleTitle: scrobbleTitle,
+        mediaType: discordMediaTypeForSource(
+          record.sourceId,
+          showUrl: record.showUrl,
+          malId: record.malId,
+        ),
         playerOverride: playerOverride,
       ),
     ),

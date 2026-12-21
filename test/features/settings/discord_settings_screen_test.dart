@@ -10,6 +10,7 @@ class _Discord extends DiscordRpc {
   bool connected = true;
   bool active = true;
   final preferences = <String, Object>{};
+  String _smallUrl = '';
 
   @override
   bool get loggedIn => connected;
@@ -22,18 +23,12 @@ class _Discord extends DiscordRpc {
   @override
   String get avatarUrl => '';
   @override
-  String get nameSrc => 'title';
-  @override
-  String get detailsSrc => 'episode';
-  @override
-  String get stateSrc => 'app';
-  @override
   String get presenceStatus =>
       preferences['presenceStatus'] as String? ?? 'online';
   @override
   String get largeImageSrc => 'poster';
   @override
-  String get smallImageSrc => 'logo';
+  String get smallImageUrl => _smallUrl;
   @override
   bool get showPresenceButton => true;
   @override
@@ -47,6 +42,11 @@ class _Discord extends DiscordRpc {
   @override
   Future<void> setPresencePref(String key, Object value) async {
     preferences[key] = value;
+  }
+
+  @override
+  Future<void> setSmallImageUrl(String url) async {
+    _smallUrl = url.trim();
   }
 }
 
@@ -62,13 +62,12 @@ void main() {
   Widget screen() => const MaterialApp(home: DiscordSettingsScreen());
 
   testWidgets(
-    'simple settings retain useful switches and remove advanced rows',
+    'settings retain switches and small image URL input without legacy rows',
     (tester) async {
       await tester.pumpWidget(screen());
       await tester.pumpAndSettle();
       for (final label in [
         'Large image',
-        'Small image',
         'State shows',
         'Name shows',
         'Details show',
@@ -78,6 +77,7 @@ void main() {
       ]) {
         expect(find.text(label), findsNothing);
       }
+      expect(find.text('Small image'), findsOneWidget);
       expect(find.byType(Switch), findsNWidgets(3));
       await tester.tap(find.byType(Switch).first);
       await tester.pumpAndSettle();
@@ -87,6 +87,27 @@ void main() {
       expect(rpc.preferences['showPaused'], isFalse);
     },
   );
+
+  testWidgets('Small image input saves and clears custom URL', (tester) async {
+    await tester.pumpWidget(screen());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Small image'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byType(TextField),
+      'https://example.com/small.png',
+    );
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(rpc.smallImageUrl, 'https://example.com/small.png');
+    expect(find.text('https://example.com/small.png'), findsOneWidget);
+
+    await tester.tap(find.text('Small image'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Clear'));
+    await tester.pumpAndSettle();
+    expect(rpc.smallImageUrl, isEmpty);
+  });
 
   testWidgets('Discord status offers four choices and saves the selection', (
     tester,
@@ -147,7 +168,7 @@ void main() {
   }
 
   for (final width in [320.0, 800.0]) {
-    testWidgets('Bleach preview fits width $width with large text', (
+    testWidgets('Bleach preview fits width $width with Crunchyroll badge and no legacy logo', (
       tester,
     ) async {
       tester.view.physicalSize = Size(width, 1200);
@@ -167,12 +188,15 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
-        find.text('Watching BLEACH: Thousand-Year Blood War'),
+        find.text('Watching Crunchyroll'),
         250,
         scrollable: find.byType(Scrollable).last,
       );
-      final heading = find.text('Watching BLEACH: Thousand-Year Blood War');
+      final heading = find.text('Watching Crunchyroll');
+      final title = find.text('BLEACH: Thousand-Year Blood War');
       final episode = find.text('Episode 1 · The Blood Warfare');
+      expect(heading, findsOneWidget);
+      expect(title, findsOneWidget);
       expect(episode, findsOneWidget);
       expect(
         tester.getTopLeft(heading).dy,
@@ -180,11 +204,13 @@ void main() {
       );
       expect(find.text('12:00'), findsOneWidget);
       expect(find.text('24:00'), findsOneWidget);
+      expect(find.text('Watch in Crunchyroll'), findsOneWidget);
+      expect(find.text('Open in Zangetsu'), findsNothing);
       expect(
         find.byWidgetPredicate(
           (widget) => widget is Image && widget.image is AssetImage,
         ),
-        findsOneWidget,
+        findsNothing,
       );
       expect(tester.takeException(), isNull);
     });
@@ -200,5 +226,6 @@ void main() {
     expect(find.byType(Switch), findsNothing);
     expect(find.text('Krishna'), findsNothing);
     expect(find.text('Discord status'), findsNothing);
+    expect(find.text('Small image'), findsNothing);
   });
 }

@@ -488,6 +488,7 @@ class _HomeScreenTvState extends State<HomeScreenTv> {
       tmdbId: item.tmdbId,
       tmdbIsTv: item.tmdbIsTv,
       imdbId: item.imdbId,
+      mediaType: item.type,
       listItem: item,
     );
     if (mounted) setState(() {});
@@ -605,6 +606,11 @@ class _HomeScreenTvState extends State<HomeScreenTv> {
       category: category,
       malId: e.malId,
       scrobbleTitle: e.malId != null ? e.showTitle : null,
+      mediaType: discordMediaTypeForSource(
+        e.sourceId,
+        showUrl: e.showUrl,
+        malId: e.malId,
+      ),
       skipOverlay: true, // source already worked — skip the "Finding…" cover
       // The history entry is where the viewer actually stopped; the player
       // only finds it on its own when the episode id still matches.

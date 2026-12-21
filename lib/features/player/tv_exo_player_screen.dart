@@ -11,7 +11,6 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import '../../core/di/injector.dart';
 import '../../core/discord/discord_presence.dart';
 import '../../core/discord/discord_rpc.dart';
-import '../../core/share/share_link.dart';
 import '../../core/metadata/episode_metadata_service.dart';
 import '../../core/models/episode.dart';
 import '../../core/models/episode_title.dart';
@@ -77,6 +76,7 @@ class TvExoPlayerScreen extends StatefulWidget {
     this.tmdbId,
     this.tmdbIsTv = false,
     this.imdbId,
+    this.mediaType,
   });
 
   final String sourceId;
@@ -100,6 +100,7 @@ class TvExoPlayerScreen extends StatefulWidget {
   final int? tmdbId;
   final bool tmdbIsTv;
   final String? imdbId;
+  final ProviderType? mediaType;
 
   @override
   State<TvExoPlayerScreen> createState() => _TvExoPlayerScreenState();
@@ -537,23 +538,28 @@ class _TvExoPlayerScreenState extends State<TvExoPlayerScreen> {
         !sl.isRegistered<DiscordRpc>()) {
       return;
     }
+    final section = resolveDiscordSection(
+      type: widget.mediaType,
+      showUrl: widget.showUrl,
+      malId: widget.malId,
+      scrobbleTitle: widget.scrobbleTitle,
+      tmdbId: widget.tmdbId,
+      imdbId: widget.imdbId,
+      tmdbIsTv: widget.tmdbIsTv,
+      sourceId: widget.sourceId,
+    );
+    final isTv = widget.tmdbIsTv || _episodes.length > 1;
     unawaited(
       sl<DiscordRpc>().setWatching(
+        section: section,
         title: title,
         episodeLabel: discordEpisodeLabel(ep, fallbackNumber: _index + 1),
         posterUrl: widget.cover,
         position: Duration(milliseconds: c?.position.value ?? 0),
         duration: Duration(milliseconds: c?.duration.value ?? 0),
         playing: !_discordPaused,
-        openUrl: ShareLink.watchUrl(
-          sourceId: widget.sourceId,
-          url: widget.showUrl,
-          title: title,
-          type: (widget.scrobbleTitle != null || widget.malId != null)
-              ? ProviderType.anime
-              : ProviderType.movie,
-          cover: widget.cover,
-        ),
+        isMovie: !isTv,
+        isTv: isTv,
       ),
     );
   }
