@@ -499,7 +499,6 @@ class _PlayerEngineHostState extends State<PlayerScreen> {
       tmdbIsTv: widget.tmdbIsTv,
       imdbId: widget.imdbId,
       mediaType: widget.mediaType,
-      isMovie: widget.isMovie,
       peek: widget.peek,
       availableCategories: widget.availableCategories,
       joinRoomCode: widget.joinRoomCode,
