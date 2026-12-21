@@ -59,7 +59,7 @@ class DiscordPresenceBridge(private val activity: Activity, messenger: BinaryMes
                         val urls = (metadata?.get("button_urls") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
                         require(labels.size == urls.size && labels.size <= 2)
                         nativeUpdate(
-                            a["name"] as? String ?: "Zangetsu", (a["type"] as? Number)?.toInt() ?: 0,
+                            a["name"] as? String ?: "Streaming", (a["type"] as? Number)?.toInt() ?: 0,
                             a["details"] as? String, a["state"] as? String,
                             assets?.get("large_image") as? String, assets?.get("large_text") as? String,
                             assets?.get("small_image") as? String, assets?.get("small_text") as? String,

@@ -1,7 +1,12 @@
 import '../models/episode.dart';
 import '../models/episode_title.dart';
 
-/// Optional third-party streaming service profile for Social SDK Rich Presence.
+/// Optional third-party streaming service display profile for Social SDK Rich Presence.
+///
+/// Updates activity display name and large artwork only; Discord OAuth2 and
+/// Social SDK `SetApplicationId` remain bound to [DiscordConfig.applicationId]
+/// because third-party application OAuth authorization for [referenceAppId]
+/// is unavailable without owning that application in the Discord Developer Portal.
 enum SpoofService {
   crunchyroll(
     label: 'Crunchyroll',
@@ -25,6 +30,10 @@ enum SpoofService {
   final String label;
   final String referenceAppId;
   final String logoUrl;
+
+  /// Whether this app has legitimate third-party OAuth authorization to
+  /// authenticate and swap the underlying Discord `application_id`.
+  bool get supportsDedicatedOAuth => false;
 
   static SpoofService? fromKey(String? raw) => switch (raw) {
     'crunchyroll' => SpoofService.crunchyroll,

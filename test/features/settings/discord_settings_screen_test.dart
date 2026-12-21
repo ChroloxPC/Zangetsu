@@ -129,10 +129,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(rpc.spoofService, SpoofService.crunchyroll);
       expect(find.text('Watching Crunchyroll'), findsOneWidget);
+      expect(find.textContaining('981509069309354054'), findsOneWidget);
       await tester.tap(find.text('Netflix'));
       await tester.pumpAndSettle();
       expect(rpc.spoofService, SpoofService.netflix);
       expect(find.text('Watching Netflix'), findsOneWidget);
+      expect(find.textContaining('926541425682829352'), findsOneWidget);
+      expect(find.textContaining('Zangetsu'), findsNothing);
 
       // Toggling OFF then ON preserves Netflix.
       await tester.tap(find.text('Show as another service'));

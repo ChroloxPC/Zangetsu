@@ -167,14 +167,40 @@ void main() {
     },
   );
 
-  test('browsing title renders as Reading instead of Looking at', () async {
+  test('browsing uses Reading and respects active service profile without Zangetsu branding', () async {
     final rpc = await connectedRpc();
     await rpc.setBrowsing(
       title: 'Vinland Saga',
       posterUrl: 'https://example.invalid/vs.jpg',
     );
     await Future<void>.delayed(const Duration(milliseconds: 450));
-    expect(lastActivity()['details'], 'Reading Vinland Saga');
+    var activity = lastActivity();
+    expect(activity['details'], 'Reading Vinland Saga');
+    expect(activity['name'], 'Streaming');
+    expect(activity['application_id'], DiscordConfig.applicationId);
+
+    // Switching to Crunchyroll updates active browsing presence immediately.
+    await rpc.setSpoofService(SpoofService.crunchyroll);
+    await Future<void>.delayed(Duration.zero);
+    activity = lastActivity();
+    expect(activity['name'], 'Crunchyroll');
+    expect(activity['details'], 'Reading Vinland Saga');
+    expect((activity['assets'] as Map)['small_image'], isNull);
+
+    // Switching to Netflix updates immediately too; without poster it uses logoUrl.
+    await rpc.setBrowsing(title: 'Dark');
+    await Future<void>.delayed(const Duration(milliseconds: 450));
+    await rpc.setSelectedSpoofProfile(SpoofService.netflix);
+    await Future<void>.delayed(Duration.zero);
+    activity = lastActivity();
+    expect(activity['name'], 'Netflix');
+    expect(activity['details'], 'Reading Dark');
+    expect((activity['assets'] as Map)['large_image'], SpoofService.netflix.logoUrl);
+
+    expect(SpoofService.crunchyroll.supportsDedicatedOAuth, isFalse);
+    expect(SpoofService.netflix.supportsDedicatedOAuth, isFalse);
+    final start = calls.firstWhere((c) => c.method == 'start').arguments as Map;
+    expect(start['applicationId'], DiscordConfig.applicationId);
   });
 
   test('spoof service preference is saved per user across restarts', () async {

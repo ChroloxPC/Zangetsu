@@ -118,7 +118,7 @@ static std::optional<std::string> sdkText(id value) {
     NSDictionary *assets = [value[@"assets"] isKindOfClass:NSDictionary.class] ? value[@"assets"] : @{};
     NSDictionary *timestamps = [value[@"timestamps"] isKindOfClass:NSDictionary.class] ? value[@"timestamps"] : @{};
     discordpp::Activity activity;
-    activity.SetName((stringValue(value[@"name"]) ?: @"Zangetsu").UTF8String);
+    activity.SetName((stringValue(value[@"name"]) ?: @"Streaming").UTF8String);
     activity.SetType(static_cast<discordpp::ActivityTypes>([value[@"type"] intValue]));
     activity.SetDetails(sdkText(value[@"details"])); activity.SetState(sdkText(value[@"state"]));
     discordpp::ActivityAssets artwork;

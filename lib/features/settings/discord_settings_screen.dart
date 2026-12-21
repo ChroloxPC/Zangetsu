@@ -526,7 +526,7 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
                       activeThumbColor: mobile ? null : AppColors.accent,
                       onChanged: _setSpoofEnabled,
                     ),
-                    if (spoofOn)
+                    if (spoofOn) ...[
                       Wrap(
                         spacing: 8,
                         children: [
@@ -545,6 +545,15 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
                             ),
                         ],
                       ),
+                      const SizedBox(height: 8),
+                      Text(
+                        'Display profile only: updates activity name and large artwork. '
+                        'Discord OAuth authorization stays on App ID '
+                        '${DiscordConfig.applicationId}; third-party OAuth for '
+                        'App ID ${selectedProfile.referenceAppId} is not authorized.',
+                        style: AppText.caption.copyWith(color: secondary),
+                      ),
+                    ],
                   ],
                 ],
               ),

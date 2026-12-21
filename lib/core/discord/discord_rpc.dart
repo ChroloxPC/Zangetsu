@@ -72,6 +72,7 @@ class DiscordRpc {
     DateTime updatedAt,
   })?
   _lastWatching;
+  ({String? title, String? posterUrl})? _lastBrowsing;
 
   /// Android pauses (and sometimes disposes) the player when the native
   /// surface attaches. Immediate clear would wipe Watching; a short delay
@@ -144,7 +145,11 @@ class DiscordRpc {
     if (_canRun) {
       unawaited(_connect());
     } else {
-      if (!value) _current = null;
+      if (!value) {
+        _current = null;
+        _lastWatching = null;
+        _lastBrowsing = null;
+      }
       unawaited(_disconnect());
     }
   }
@@ -419,6 +424,7 @@ class DiscordRpc {
     _accessToken = null;
     _current = null;
     _lastWatching = null;
+    _lastBrowsing = null;
     debugPrint('[discord] logged out');
   }
 
@@ -520,17 +526,15 @@ class DiscordRpc {
     } else {
       await _box.put(_spoofKey('profile'), selectedSpoofProfile.name);
     }
-    if (_lastWatching != null && _allowed) {
-      await _repushLastWatching(immediate: true);
-    }
+    await _repushActivePresence();
   }
 
   /// Selects Netflix or Crunchyroll and updates Discord immediately when ON.
   Future<void> setSelectedSpoofProfile(SpoofService profile) async {
     if (!supportsNativeDiscordPresence) return;
     await _box.put(_spoofKey('profile'), profile.name);
-    if (spoofEnabled && _lastWatching != null && _allowed) {
-      await _repushLastWatching(immediate: true);
+    if (spoofEnabled) {
+      await _repushActivePresence();
     }
   }
 
@@ -543,10 +547,27 @@ class DiscordRpc {
     } else {
       await _box.put(_spoofKey('profile'), service.name);
       await _box.put(_spoofKey('enabled'), true);
-      if (_lastWatching != null && _allowed) {
-        await _repushLastWatching(immediate: true);
-      }
+      await _repushActivePresence();
     }
+  }
+
+  Future<void> _repushActivePresence() async {
+    if (!_allowed) return;
+    if (_lastWatching != null) {
+      await _repushLastWatching(immediate: true);
+    } else if (_lastBrowsing != null) {
+      await _repushLastBrowsing(immediate: true);
+    }
+  }
+
+  Future<void> _repushLastBrowsing({bool immediate = false}) async {
+    final b = _lastBrowsing;
+    if (b == null || !_allowed) return;
+    await setBrowsing(
+      title: b.title,
+      posterUrl: b.posterUrl,
+      immediate: immediate,
+    );
   }
 
   Future<void> _repushLastWatching({bool immediate = false}) async {
@@ -592,6 +613,7 @@ class DiscordRpc {
       clear();
       return;
     }
+    _lastBrowsing = null;
     _lastWatching = (
       title: title,
       episodeLabel: episodeLabel,
@@ -749,36 +771,51 @@ class DiscordRpc {
     }
   }
 
-  Future<void> setBrowsing({String? title, String? posterUrl}) async {
+  Future<void> setBrowsing({
+    String? title,
+    String? posterUrl,
+    bool immediate = false,
+  }) async {
     if (!_allowed) {
       debugPrint('[discord] setBrowsing skipped ($_skipReason)');
       return;
     }
     _lastWatching = null;
+    _lastBrowsing = (title: title, posterUrl: posterUrl);
     _cancelScheduledClear();
     final revision = ++_presenceRevision;
     final large = await _resolveLarge(posterUrl);
     final useSdk = supportsNativeDiscordPresence;
+    final service = useSdk ? spoofService : null;
     final logo = useSdk ? null : await _appLogoKey();
     if (revision != _presenceRevision || !_allowed) return;
+    final effectiveLarge = large ?? service?.logoUrl;
+    final activityName =
+        service?.label ?? (useSdk ? 'Streaming' : DiscordConfig.appName);
     _current = DiscordActivity(
-      name: DiscordConfig.appName,
-      type: 0, // Playing → "Playing Zangetsu"
+      name: activityName,
+      type: 0,
       details: (browsingShowsTitle && title != null)
           ? 'Reading $title'
           : 'Browsing',
-      largeImage: large,
-      largeText: title ?? DiscordConfig.appName,
+      largeImage: effectiveLarge,
+      largeText: title ?? activityName,
       smallImage: !useSdk && smallImageSrc == 'logo' && large != null
           ? logo
           : null,
     );
     debugPrint(
-      '[discord] setBrowsing ${title ?? "(app)"} image=${_current!.largeImage} '
-      'gateway=${_gateway != null} send=$_canRun',
+      '[discord] setBrowsing ${title ?? "(app)"} service=${service?.label ?? "off"} '
+      'image=${_current!.largeImage} gateway=${_gateway != null} send=$_canRun',
     );
     if (_canRun) {
-      _queuePresenceSend();
+      if (immediate) {
+        _presenceSendTimer?.cancel();
+        _presenceSendTimer = null;
+        _gateway?.setPresence(_current, status: presenceStatus);
+      } else {
+        _queuePresenceSend();
+      }
     } else {
       debugPrint('[discord] setBrowsing held, not sent ($_skipReason)');
     }
@@ -801,6 +838,7 @@ class DiscordRpc {
   void clear({Duration delay = Duration.zero}) {
     _presenceRevision++;
     _lastWatching = null;
+    _lastBrowsing = null;
     _clearTimer?.cancel();
     if (delay <= Duration.zero) {
       _applyClear();
@@ -824,6 +862,7 @@ class DiscordRpc {
     debugPrint('[discord] clear presence gateway=${_gateway != null}');
     _current = null;
     _lastWatching = null;
+    _lastBrowsing = null;
     _gateway?.setPresence(null, status: presenceStatus);
   }
 
