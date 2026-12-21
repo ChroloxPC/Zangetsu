@@ -13,6 +13,8 @@ class _Discord extends DiscordRpc {
   bool active = true;
   bool spoofOn = false;
   SpoofService spoofChoice = SpoofService.crunchyroll;
+  DiscordIdentityStatus identity = DiscordIdentityStatus.normal;
+  String? rejection;
   final preferences = <String, Object>{};
 
   @override
@@ -47,30 +49,48 @@ class _Discord extends DiscordRpc {
   @override
   bool get browsingShowsTitle => preferences['browsingTitle'] as bool? ?? true;
   @override
-  bool get spoofEnabled => supportsNativeDiscordPresence && spoofOn;
+  bool get spoofEnabled => supportsProfileIdentitySwitching && spoofOn;
   @override
   SpoofService get selectedSpoofProfile => spoofChoice;
   @override
   SpoofService? get spoofService => spoofEnabled ? spoofChoice : null;
   @override
+  DiscordIdentityStatus get identityStatus =>
+      spoofOn ? identity : DiscordIdentityStatus.normal;
+  @override
+  bool get isSpoofIdentityApplied =>
+      spoofOn && identity == DiscordIdentityStatus.active;
+  @override
+  String? get identityLimitationReason =>
+      spoofOn ? rejection : null;
+  @override
   Future<void> setSpoofEnabled(bool enabled) async {
-    if (!supportsNativeDiscordPresence) return;
+    if (!supportsProfileIdentitySwitching) return;
     spoofOn = enabled;
+    identity = enabled
+        ? DiscordIdentityStatus.active
+        : DiscordIdentityStatus.normal;
+    stateVersion.value++;
   }
   @override
   Future<void> setSelectedSpoofProfile(SpoofService profile) async {
-    if (!supportsNativeDiscordPresence) return;
+    if (!supportsProfileIdentitySwitching) return;
     spoofChoice = profile;
+    if (spoofOn) identity = DiscordIdentityStatus.active;
+    stateVersion.value++;
   }
   @override
   Future<void> setSpoofService(SpoofService? service) async {
-    if (!supportsNativeDiscordPresence) return;
+    if (!supportsProfileIdentitySwitching) return;
     if (service == null) {
       spoofOn = false;
+      identity = DiscordIdentityStatus.normal;
     } else {
       spoofChoice = service;
       spoofOn = true;
+      identity = DiscordIdentityStatus.active;
     }
+    stateVersion.value++;
   }
   @override
   Future<void> setEnabled(bool value) async => active = value;
@@ -147,6 +167,15 @@ void main() {
       expect(rpc.spoofEnabled, isTrue);
       expect(rpc.spoofService, SpoofService.netflix);
       expect(find.text('Watching Netflix'), findsOneWidget);
+      expect(find.textContaining('Header identity active'), findsOneWidget);
+
+      // Rejected identity surfaces exact reason instead of faking success.
+      rpc.identity = DiscordIdentityStatus.rejected;
+      rpc.rejection = 'Discord IPC rejected App ID 926541425682829352';
+      rpc.stateVersion.value++;
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Header identity active'), findsNothing);
+      expect(find.textContaining('Discord IPC rejected App ID 926541425682829352'), findsOneWidget);
     },
   );
 

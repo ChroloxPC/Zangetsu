@@ -144,4 +144,63 @@ void main() {
       messenger.setMockMethodCallHandler(channel, null);
     }
   });
+
+  test('supports tokenless local RPC mode for App ID profiles without OAuth failure callbacks', () async {
+    const channel = MethodChannel('zangetsu/discord_presence');
+    final calls = <MethodCall>[];
+    final rejections = <String>[];
+    var published = 0;
+    var authFailures = 0;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return null;
+    });
+    final gateway = DiscordSdkGateway(
+      null,
+      applicationId: '926541425682829352',
+      onPublished: () => published++,
+      onRejected: rejections.add,
+      onAuthFailure: () async => authFailures++,
+    );
+    try {
+      expect(gateway.useLocalRpc, isTrue);
+      gateway.connect();
+      gateway.setPresence(const DiscordActivity(name: 'Netflix', type: 3));
+      await Future<void>.delayed(Duration.zero);
+      final startArgs = calls.first.arguments as Map;
+      expect(startArgs['applicationId'], '926541425682829352');
+      expect(startArgs.containsKey('token'), isFalse);
+
+      await messenger.handlePlatformMessage(
+        channel.name,
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('status', 'published:ok'),
+        ),
+        (_) {},
+      );
+      expect(published, 1);
+
+      await messenger.handlePlatformMessage(
+        channel.name,
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('status', 'published:error=2:http=403:code=0'),
+        ),
+        (_) {},
+      );
+      await messenger.handlePlatformMessage(
+        channel.name,
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('authFailed'),
+        ),
+        (_) {},
+      );
+      expect(rejections.length, 2);
+      expect(authFailures, 0);
+    } finally {
+      await gateway.close();
+      messenger.setMockMethodCallHandler(channel, null);
+    }
+  });
 }

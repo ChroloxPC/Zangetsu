@@ -137,6 +137,30 @@ void main() {
       expect(json.containsKey('buttons'), isFalse);
       expect(json.containsKey('metadata'), isFalse);
     });
+
+    test('toLocalRpcJson uses seconds timestamps and omits name and buttons', () {
+      final json = const DiscordActivity(
+        name: 'Netflix',
+        type: 3,
+        details: 'Dark',
+        state: 'Episode 1',
+        largeImage: 'https://example.invalid/nf.png',
+        largeText: 'Dark',
+        startMs: 1_700_000_000_000,
+        endMs: 1_700_001_800_000,
+        buttons: [(label: 'Open', url: 'https://example.invalid')],
+      ).toLocalRpcJson();
+      expect(json.containsKey('name'), isFalse);
+      expect(json.containsKey('buttons'), isFalse);
+      expect(json['type'], 3);
+      expect(json['details'], 'Dark');
+      expect(json['state'], 'Episode 1');
+      expect(json['timestamps'], {'start': 1700000000, 'end': 1700001800});
+      expect(json['assets'], {
+        'large_image': 'https://example.invalid/nf.png',
+        'large_text': 'Dark',
+      });
+    });
   });
 
   group('discordPresenceUpdate', () {

@@ -11,6 +11,9 @@ import 'discord_presence.dart';
 @visibleForTesting
 bool? debugSupportsNativeDiscordPresenceOverride;
 
+@visibleForTesting
+bool? debugSupportsDesktopDiscordIpcOverride;
+
 bool get supportsNativeDiscordPresence =>
     debugSupportsNativeDiscordPresenceOverride ??
     (!kIsWeb &&
@@ -18,21 +21,37 @@ bool get supportsNativeDiscordPresence =>
         (defaultTargetPlatform == TargetPlatform.android ||
             defaultTargetPlatform == TargetPlatform.iOS));
 
-/// Phone activity transport; the SDK owns reconnection for a single app ID
-/// and its matching OAuth Bearer token.
+bool get supportsDesktopDiscordIpc =>
+    debugSupportsDesktopDiscordIpcOverride ??
+    (!kIsWeb &&
+        !isAppleTv &&
+        (defaultTargetPlatform == TargetPlatform.linux ||
+            defaultTargetPlatform == TargetPlatform.macOS ||
+            defaultTargetPlatform == TargetPlatform.windows));
+
+/// True where either Social SDK (mobile) or Desktop local IPC supports
+/// selecting Crunchyroll/Netflix Rich Presence profiles.
+bool get supportsProfileIdentitySwitching =>
+    supportsNativeDiscordPresence || supportsDesktopDiscordIpc;
+
+/// Phone activity transport; supports both OAuth gateway mode (matching token
+/// required) and tokenless Android local RPC IPC (`IDiscordRpcService`).
 class DiscordSdkGateway extends DiscordGateway {
   DiscordSdkGateway(
-    String token, {
+    String? token, {
     super.onAuthFailure,
     super.applicationId = DiscordConfig.applicationId,
+    this.onPublished,
     this.onRejected,
-  }) : _token = token,
+  }) : _token = (token != null && token.isNotEmpty) ? token : null,
        super('');
 
   static DiscordSdkGateway? _owner;
   static const _channel = MethodChannel('zangetsu/discord_presence');
+  final void Function()? onPublished;
   final void Function(String reason)? onRejected;
-  String _token;
+  String? _token;
+  bool get useLocalRpc => _token == null || _token!.isEmpty;
   bool _started = false;
   bool _closed = false;
   bool _hasPending = false;
@@ -49,15 +68,23 @@ class DiscordSdkGateway extends DiscordGateway {
         onRejected?.call(
           'Discord rejected authorization for App ID $applicationId.',
         );
-        await onAuthFailure?.call();
+        if (!useLocalRpc) {
+          await onAuthFailure?.call();
+        }
       } else {
         final msg = '${call.arguments ?? ''}';
-        if (call.method == 'status' &&
-            (msg.contains(':error=') ||
-                msg.contains('detail=4004') ||
-                msg.contains('handshake rejected') ||
-                msg.contains('handshake failed'))) {
-          onRejected?.call(msg);
+        if (call.method == 'status') {
+          if (msg == 'published:ok' ||
+              (!useLocalRpc && msg.startsWith('connection:Ready'))) {
+            onPublished?.call();
+          } else if (msg.contains(':error=') ||
+              msg.contains('detail=4004') ||
+              msg.contains('handshake rejected') ||
+              msg.contains('handshake failed') ||
+              msg.contains('client not installed') ||
+              msg.contains('unavailable')) {
+            onRejected?.call(msg);
+          }
         }
         debugPrint('[discord] SDK ${call.method}: ${call.arguments}');
       }
@@ -69,7 +96,7 @@ class DiscordSdkGateway extends DiscordGateway {
     _started = false;
     final started = await _invoke('start', {
       'applicationId': applicationId,
-      'token': _token,
+      if (!useLocalRpc) 'token': _token,
     });
     if (_closed || !started || !identical(_owner, this)) return;
     _started = true;
@@ -84,6 +111,11 @@ class DiscordSdkGateway extends DiscordGateway {
       onRejected?.call(e.message ?? e.code);
       debugPrint('[discord] SDK $method failed: ${e.code}');
     } on MissingPluginException {
+      if (useLocalRpc) {
+        onRejected?.call(
+          'Native Discord Social SDK bridge is unavailable in this build.',
+        );
+      }
       debugPrint('[discord] SDK unavailable on this build');
     }
     return false;
@@ -91,7 +123,7 @@ class DiscordSdkGateway extends DiscordGateway {
 
   @override
   void updateToken(String token) {
-    if (_closed) return;
+    if (_closed || useLocalRpc) return;
     _token = token.startsWith('Bearer ') ? token.substring(7) : token;
     unawaited(_start());
   }

@@ -42,6 +42,24 @@ enum SpoofService {
   };
 }
 
+/// Real Discord application-identity state reported to UI and diagnostics.
+enum DiscordIdentityStatus {
+  /// Standard presence (no third-party profile selected).
+  normal,
+
+  /// Local RPC or per-app OAuth handshake is in flight.
+  connecting,
+
+  /// Discord accepted the selected Application ID connection.
+  active,
+
+  /// Discord or its local RPC service rejected the Application ID / handshake.
+  rejected,
+
+  /// Local RPC / required Discord client transport is unavailable on this host.
+  unavailable,
+}
+
 /// Presence "details" line: episode number plus a real title when we have one.
 /// Discord caps [details] at 128 characters.
 String? discordEpisodeLabel(Episode ep, {int? fallbackNumber}) {
@@ -162,6 +180,28 @@ class DiscordActivity {
           'button_urls': [for (final b in buttons) b.url],
         },
       },
+    };
+  }
+
+  /// Payload for Discord local RPC (`SET_ACTIVITY`) where the connection's
+  /// `client_id` owns the header name and icon and timestamps use Unix seconds.
+  Map<String, dynamic> toLocalRpcJson() {
+    final assets = <String, dynamic>{
+      if (largeImage != null) 'large_image': largeImage,
+      if (largeText != null) 'large_text': largeText,
+      if (smallImage != null) 'small_image': smallImage,
+      if (smallText != null) 'small_text': smallText,
+    };
+    final ts = <String, dynamic>{
+      if (startMs != null) 'start': startMs! ~/ 1000,
+      if (endMs != null) 'end': endMs! ~/ 1000,
+    };
+    return {
+      'type': type,
+      if (details != null) 'details': details,
+      if (state != null) 'state': state,
+      if (assets.isNotEmpty) 'assets': assets,
+      if (ts.isNotEmpty) 'timestamps': ts,
     };
   }
 }

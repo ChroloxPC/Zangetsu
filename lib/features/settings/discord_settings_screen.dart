@@ -399,18 +399,19 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
   }
 
   Widget _preview() {
-    const title = 'BLEACH: Thousand-Year Blood War';
-    const episode = 'Episode 1 · The Blood Warfare';
-    final sdkAvailable = supportsNativeDiscordPresence;
-    final spoofOn = sdkAvailable && _rpc.spoofEnabled;
-    final selectedProfile = _rpc.selectedSpoofProfile;
-    final service = spoofOn ? selectedProfile : null;
-    final connected = _rpc.loggedIn;
-    const posterUrl =
-        'https://images.metahub.space/poster/small/tt14986406/img';
-    final largeImageUrl = service?.logoUrl ?? posterUrl;
-    return Builder(
-      builder: (context) {
+    return AnimatedBuilder(
+      animation: _rpc.stateVersion,
+      builder: (context, _) {
+        const title = 'BLEACH: Thousand-Year Blood War';
+        const episode = 'Episode 1 · The Blood Warfare';
+        final switchingSupported = supportsProfileIdentitySwitching;
+        final spoofOn = switchingSupported && _rpc.spoofEnabled;
+        final selectedProfile = _rpc.selectedSpoofProfile;
+        final service = spoofOn ? selectedProfile : null;
+        final connected = _rpc.loggedIn;
+        const posterUrl =
+            'https://images.metahub.space/poster/small/tt14986406/img';
+        final largeImageUrl = service?.logoUrl ?? posterUrl;
         final mobile = useMobileSettings;
         final scheme = Theme.of(context).colorScheme;
         final cardBg = mobile
@@ -426,6 +427,19 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
         final mutedFill = mobile
             ? SettingsPresentation.iconBadgeFill(context)
             : AppColors.surface2;
+
+        final statusText = switch (_rpc.identityStatus) {
+          DiscordIdentityStatus.active when _rpc.isSpoofIdentityApplied =>
+            'Header identity active (App ID ${selectedProfile.referenceAppId}).',
+          DiscordIdentityStatus.connecting =>
+            'Connecting App ID ${selectedProfile.referenceAppId} via local Discord RPC…',
+          DiscordIdentityStatus.rejected ||
+          DiscordIdentityStatus.unavailable =>
+            _rpc.identityLimitationReason ??
+                'Header identity unavailable for App ID ${selectedProfile.referenceAppId}.',
+          _ =>
+            'Local Discord RPC profile for App ID ${selectedProfile.referenceAppId}.',
+        };
 
         return SettingsCard(
           children: [
@@ -514,7 +528,7 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
                       ),
                     ],
                   ),
-                  if (connected && sdkAvailable) ...[
+                  if (connected && switchingSupported) ...[
                     const SizedBox(height: 8),
                     SwitchListTile.adaptive(
                       contentPadding: EdgeInsets.zero,
@@ -547,11 +561,7 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        _rpc.identityLimitationReason ??
-                            'Activity name and large artwork use '
-                                '${selectedProfile.label}; the Discord profile '
-                                'header icon stays on App ID '
-                                '${DiscordConfig.applicationId}.',
+                        statusText,
                         style: AppText.caption.copyWith(color: secondary),
                       ),
                     ],

@@ -408,6 +408,9 @@
             <action android:name="android.intent.action.VIEW"/>
             <data android:scheme="upi"/>
         </intent>
+        <!-- Discord Android local RPC binder (IDiscordRpcService) visibility on Android 11+. -->
+        <package android:name="com.discord"/>
+        <package android:name="com.discord.debug"/>
         <!-- System speech recogniser — TV voice search resolves this intent
              (package visibility on Android 11+). -->
         <intent>
