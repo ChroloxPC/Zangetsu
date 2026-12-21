@@ -476,7 +476,7 @@ class DiscordRpc {
     if (key == 'presenceStatus' && _canRun) _queuePresenceSend();
   }
 
-  String _spoofKey() {
+  String _spoofKey([String kind = 'service']) {
     final profileId = sl.isRegistered<ViewerProfileStore>()
         ? sl<ViewerProfileStore>().dataProfileId
         : kDefaultProfileId;
@@ -484,29 +484,68 @@ class DiscordRpc {
         ? userId
         : (username.isNotEmpty ? username : '');
     final baseKey = accountSuffix.isEmpty
-        ? 'spoofService'
-        : 'spoofService:$accountSuffix';
+        ? 'spoof_$kind'
+        : 'spoof_$kind:$accountSuffix';
     return profileScopedKey(profileId, baseKey);
   }
 
-  /// Per-user spoof service selection (only available on the Social SDK path).
-  SpoofService? get spoofService {
-    if (!supportsNativeDiscordPresence) return null;
-    return SpoofService.fromKey(_box.get(_spoofKey()) as String?);
+  /// Master ON/OFF toggle for service spoofing (only on the Social SDK path).
+  bool get spoofEnabled {
+    if (!supportsNativeDiscordPresence) return false;
+    final stored = _box.get(_spoofKey('enabled'));
+    if (stored is bool) return stored;
+    // Back-compat: if a prior build saved a legacy single key, treat it as on.
+    return SpoofService.fromKey(_box.get(_spoofKey('service')) as String?) !=
+        null;
   }
 
-  /// Saves [service] for the current user and updates Discord immediately if
-  /// playback presence is active.
-  Future<void> setSpoofService(SpoofService? service) async {
+  /// Selected spoof profile, preserved even when spoofing is toggled OFF.
+  SpoofService get selectedSpoofProfile {
+    final raw =
+        (_box.get(_spoofKey('profile')) ?? _box.get(_spoofKey('service')))
+            as String?;
+    return SpoofService.fromKey(raw) ?? SpoofService.crunchyroll;
+  }
+
+  /// Effective active spoof service (null when OFF or SDK unavailable).
+  SpoofService? get spoofService =>
+      spoofEnabled ? selectedSpoofProfile : null;
+
+  /// Toggles spoofing ON/OFF without discarding the remembered profile.
+  Future<void> setSpoofEnabled(bool enabled) async {
     if (!supportsNativeDiscordPresence) return;
-    final key = _spoofKey();
-    if (service == null) {
-      await _box.delete(key);
+    await _box.put(_spoofKey('enabled'), enabled);
+    if (!enabled) {
+      await _box.delete(_spoofKey('service'));
     } else {
-      await _box.put(key, service.name);
+      await _box.put(_spoofKey('profile'), selectedSpoofProfile.name);
     }
     if (_lastWatching != null && _allowed) {
       await _repushLastWatching(immediate: true);
+    }
+  }
+
+  /// Selects Netflix or Crunchyroll and updates Discord immediately when ON.
+  Future<void> setSelectedSpoofProfile(SpoofService profile) async {
+    if (!supportsNativeDiscordPresence) return;
+    await _box.put(_spoofKey('profile'), profile.name);
+    if (spoofEnabled && _lastWatching != null && _allowed) {
+      await _repushLastWatching(immediate: true);
+    }
+  }
+
+  /// Convenience setter: non-null selects [service] and turns spoofing ON;
+  /// null turns spoofing OFF while keeping the selected profile saved.
+  Future<void> setSpoofService(SpoofService? service) async {
+    if (!supportsNativeDiscordPresence) return;
+    if (service == null) {
+      await setSpoofEnabled(false);
+    } else {
+      await _box.put(_spoofKey('profile'), service.name);
+      await _box.put(_spoofKey('enabled'), true);
+      if (_lastWatching != null && _allowed) {
+        await _repushLastWatching(immediate: true);
+      }
     }
   }
 
@@ -591,11 +630,13 @@ class DiscordRpc {
       duration: duration,
       playing: playing,
     );
-    final large = await _resolveLarge(posterUrl);
     final useSdk = supportsNativeDiscordPresence;
+    final service = useSdk ? spoofService : null;
+    final large = (useSdk && service != null)
+        ? service.logoUrl
+        : await _resolveLarge(posterUrl);
     final logo = useSdk ? null : await _appLogoKey();
     if (revision != _presenceRevision || !_allowed) return;
-    final service = useSdk ? spoofService : null;
     if (useSdk) {
       if (service != null) {
         _current = DiscordActivity(
@@ -724,7 +765,7 @@ class DiscordRpc {
       name: DiscordConfig.appName,
       type: 0, // Playing → "Playing Zangetsu"
       details: (browsingShowsTitle && title != null)
-          ? 'Looking at $title'
+          ? 'Reading $title'
           : 'Browsing',
       largeImage: large,
       largeText: title ?? DiscordConfig.appName,

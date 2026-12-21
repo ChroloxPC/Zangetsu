@@ -789,7 +789,7 @@ class _DetailViewState extends State<_DetailView>
       _loadTmdbBanner();
     }
     _schedulePlayerWarmup();
-    // Discord Rich Presence: "Looking at <title>" while this detail is open.
+    // Discord Rich Presence: "Reading <title>" while this detail is open.
     // Phone remote: tell the paired TV which title the phone is looking at,
     // so it can show an "On your phone" banner. Best effort; errors ignored.
     final remote = RemoteSession.instance;

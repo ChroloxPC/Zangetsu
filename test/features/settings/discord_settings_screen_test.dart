@@ -11,7 +11,8 @@ class _Discord extends DiscordRpc {
   _Discord() : super(Dio());
   bool connected = true;
   bool active = true;
-  SpoofService? spoof;
+  bool spoofOn = false;
+  SpoofService spoofChoice = SpoofService.crunchyroll;
   final preferences = <String, Object>{};
 
   @override
@@ -46,12 +47,30 @@ class _Discord extends DiscordRpc {
   @override
   bool get browsingShowsTitle => preferences['browsingTitle'] as bool? ?? true;
   @override
-  SpoofService? get spoofService =>
-      supportsNativeDiscordPresence ? spoof : null;
+  bool get spoofEnabled => supportsNativeDiscordPresence && spoofOn;
+  @override
+  SpoofService get selectedSpoofProfile => spoofChoice;
+  @override
+  SpoofService? get spoofService => spoofEnabled ? spoofChoice : null;
+  @override
+  Future<void> setSpoofEnabled(bool enabled) async {
+    if (!supportsNativeDiscordPresence) return;
+    spoofOn = enabled;
+  }
+  @override
+  Future<void> setSelectedSpoofProfile(SpoofService profile) async {
+    if (!supportsNativeDiscordPresence) return;
+    spoofChoice = profile;
+  }
   @override
   Future<void> setSpoofService(SpoofService? service) async {
     if (!supportsNativeDiscordPresence) return;
-    spoof = service;
+    if (service == null) {
+      spoofOn = false;
+    } else {
+      spoofChoice = service;
+      spoofOn = true;
+    }
   }
   @override
   Future<void> setEnabled(bool value) async => active = value;
@@ -108,11 +127,22 @@ void main() {
       );
       await tester.tap(find.text('Show as another service'));
       await tester.pumpAndSettle();
-      expect(rpc.spoof, SpoofService.crunchyroll);
+      expect(rpc.spoofService, SpoofService.crunchyroll);
       expect(find.text('Watching Crunchyroll'), findsOneWidget);
       await tester.tap(find.text('Netflix'));
       await tester.pumpAndSettle();
-      expect(rpc.spoof, SpoofService.netflix);
+      expect(rpc.spoofService, SpoofService.netflix);
+      expect(find.text('Watching Netflix'), findsOneWidget);
+
+      // Toggling OFF then ON preserves Netflix.
+      await tester.tap(find.text('Show as another service'));
+      await tester.pumpAndSettle();
+      expect(rpc.spoofEnabled, isFalse);
+      expect(rpc.spoofService, isNull);
+      await tester.tap(find.text('Show as another service'));
+      await tester.pumpAndSettle();
+      expect(rpc.spoofEnabled, isTrue);
+      expect(rpc.spoofService, SpoofService.netflix);
       expect(find.text('Watching Netflix'), findsOneWidget);
     },
   );

@@ -81,7 +81,7 @@ void main() {
       );
       await settle();
       final activity = activities().single;
-      expect(activity['details'], 'Looking at Title A');
+      expect(activity['details'], 'Reading Title A');
       expect(activity['type'], 0);
       expect(
         (activity['assets'] as Map)['large_image'],
@@ -101,7 +101,7 @@ void main() {
       final update =
           calls.singleWhere((c) => c.method == 'update').arguments as Map;
       expect(update['status'], status);
-      expect((update['activity'] as Map)['details'], 'Looking at Title A');
+      expect((update['activity'] as Map)['details'], 'Reading Title A');
     }
   });
 
@@ -159,7 +159,7 @@ void main() {
     ]);
     await settle();
     expect(activities(), hasLength(1));
-    expect(activities().single['details'], 'Looking at Latest');
+    expect(activities().single['details'], 'Reading Latest');
   });
 
   test('watching replaces pending browsing', () async {

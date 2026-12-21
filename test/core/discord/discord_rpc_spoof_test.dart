@@ -67,7 +67,7 @@ void main() {
   }
 
   test(
-    'SDK watching removes badge/on-Zangetsu/buttons and updates immediately on switch',
+    'SDK watching uses service logo as largeImage, omits smallImage/buttons, and updates immediately on switch',
     () async {
       final rpc = await connectedRpc();
       await rpc.setWatching(
@@ -94,7 +94,7 @@ void main() {
       expect(assets.containsKey('small_text'), isFalse);
       expect(activity['timestamps'], isA<Map>());
 
-      // Switching to Crunchyroll pushes immediately with no 400ms wait.
+      // Switching to Crunchyroll pushes immediately with Crunchyroll logo.
       await rpc.setSpoofService(SpoofService.crunchyroll);
       await Future<void>.delayed(Duration.zero);
       activity = lastActivity();
@@ -102,31 +102,52 @@ void main() {
       expect(activity['name'], 'Crunchyroll');
       expect(activity['details'], 'Frieren');
       expect(activity['state'], 'Episode 4');
+      expect(activity['details'], isNot(contains('Crunchyroll')));
+      expect(activity['state'], isNot(contains('Crunchyroll')));
       final crAssets = Map<String, dynamic>.from(activity['assets'] as Map);
-      expect(crAssets['large_image'], 'https://example.invalid/poster.jpg');
+      expect(crAssets['large_image'], SpoofService.crunchyroll.logoUrl);
       expect(crAssets.containsKey('small_image'), isFalse);
       expect(crAssets.containsKey('small_text'), isFalse);
       expect(activity.containsKey('buttons'), isFalse);
 
-      // Switching to Netflix updates immediately.
-      await rpc.setSpoofService(SpoofService.netflix);
+      // Switching to Netflix updates immediately with Netflix logo.
+      await rpc.setSelectedSpoofProfile(SpoofService.netflix);
       await Future<void>.delayed(Duration.zero);
       activity = lastActivity();
       expect(activity['name'], 'Netflix');
       expect(activity['details'], 'Frieren');
       expect(activity['state'], 'Episode 4');
+      expect(activity['details'], isNot(contains('Netflix')));
+      expect(activity['state'], isNot(contains('Netflix')));
+      final nfAssets = Map<String, dynamic>.from(activity['assets'] as Map);
+      expect(nfAssets['large_image'], SpoofService.netflix.logoUrl);
+      expect(nfAssets.containsKey('small_image'), isFalse);
+      expect(nfAssets.containsKey('small_text'), isFalse);
 
-      // Switching back Off restores normal activity without small image/buttons.
-      await rpc.setSpoofService(null);
+      // Toggling OFF restores normal activity while preserving Netflix choice.
+      await rpc.setSpoofEnabled(false);
       await Future<void>.delayed(Duration.zero);
+      expect(rpc.spoofEnabled, isFalse);
+      expect(rpc.selectedSpoofProfile, SpoofService.netflix);
       activity = lastActivity();
       expect(activity['name'], 'Frieren');
       expect(activity['details'], 'Episode 4');
       expect(activity.containsKey('state'), isFalse);
       expect(activity.containsKey('buttons'), isFalse);
       final offAssets = Map<String, dynamic>.from(activity['assets'] as Map);
+      expect(offAssets['large_image'], 'https://example.invalid/poster.jpg');
       expect(offAssets.containsKey('small_image'), isFalse);
       expect(offAssets.containsKey('small_text'), isFalse);
+
+      // Toggling ON again restores the saved Netflix profile.
+      await rpc.setSpoofEnabled(true);
+      await Future<void>.delayed(Duration.zero);
+      activity = lastActivity();
+      expect(activity['name'], 'Netflix');
+      expect(
+        (activity['assets'] as Map)['large_image'],
+        SpoofService.netflix.logoUrl,
+      );
 
       // Pause omits timestamps; clear drops presence.
       await rpc.setWatching(
@@ -146,7 +167,17 @@ void main() {
     },
   );
 
-  test('spoof service preference is saved per user', () async {
+  test('browsing title renders as Reading instead of Looking at', () async {
+    final rpc = await connectedRpc();
+    await rpc.setBrowsing(
+      title: 'Vinland Saga',
+      posterUrl: 'https://example.invalid/vs.jpg',
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 450));
+    expect(lastActivity()['details'], 'Reading Vinland Saga');
+  });
+
+  test('spoof service preference is saved per user across restarts', () async {
     final store = ViewerProfileStore();
     await store.initAccount(null);
     sl.registerSingleton<ViewerProfileStore>(store);

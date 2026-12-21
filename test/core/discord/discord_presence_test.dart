@@ -168,6 +168,16 @@ void main() {
       expect(SpoofService.fromKey('netflix'), SpoofService.netflix);
       expect(SpoofService.fromKey(null), isNull);
       expect(SpoofService.fromKey('other'), isNull);
+      expect(SpoofService.crunchyroll.referenceAppId, '981509069309354054');
+      expect(SpoofService.netflix.referenceAppId, '926541425682829352');
+      expect(
+        SpoofService.crunchyroll.logoUrl,
+        startsWith('https://cdn.discordapp.com/app-icons/981509069309354054/'),
+      );
+      expect(
+        SpoofService.netflix.logoUrl,
+        startsWith('https://cdn.discordapp.com/app-icons/926541425682829352/'),
+      );
     });
   });
 }

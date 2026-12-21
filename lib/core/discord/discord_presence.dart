@@ -1,13 +1,30 @@
 import '../models/episode.dart';
 import '../models/episode_title.dart';
 
-/// Optional third-party streaming service name for Social SDK Rich Presence.
+/// Optional third-party streaming service profile for Social SDK Rich Presence.
 enum SpoofService {
-  crunchyroll('Crunchyroll'),
-  netflix('Netflix');
+  crunchyroll(
+    label: 'Crunchyroll',
+    referenceAppId: '981509069309354054',
+    logoUrl:
+        'https://cdn.discordapp.com/app-icons/981509069309354054/dd1e7c707eb05e410ee8462c6beccf14.png',
+  ),
+  netflix(
+    label: 'Netflix',
+    referenceAppId: '926541425682829352',
+    logoUrl:
+        'https://cdn.discordapp.com/app-icons/926541425682829352/5f0df1d2e4b78a1c8fa5eba23fda5992.png',
+  );
 
-  const SpoofService(this.label);
+  const SpoofService({
+    required this.label,
+    required this.referenceAppId,
+    required this.logoUrl,
+  });
+
   final String label;
+  final String referenceAppId;
+  final String logoUrl;
 
   static SpoofService? fromKey(String? raw) => switch (raw) {
     'crunchyroll' => SpoofService.crunchyroll,

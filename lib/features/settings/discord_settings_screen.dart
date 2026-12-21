@@ -363,8 +363,13 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
     if (mounted) setState(() {});
   }
 
-  Future<void> _setSpoofService(SpoofService? service) async {
-    await _rpc.setSpoofService(service);
+  Future<void> _setSpoofEnabled(bool enabled) async {
+    await _rpc.setSpoofEnabled(enabled);
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _setSpoofProfile(SpoofService service) async {
+    await _rpc.setSelectedSpoofProfile(service);
     if (mounted) setState(() {});
   }
 
@@ -397,8 +402,13 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
     const title = 'BLEACH: Thousand-Year Blood War';
     const episode = 'Episode 1 · The Blood Warfare';
     final sdkAvailable = supportsNativeDiscordPresence;
-    final service = sdkAvailable ? _rpc.spoofService : null;
+    final spoofOn = sdkAvailable && _rpc.spoofEnabled;
+    final selectedProfile = _rpc.selectedSpoofProfile;
+    final service = spoofOn ? selectedProfile : null;
     final connected = _rpc.loggedIn;
+    const posterUrl =
+        'https://images.metahub.space/poster/small/tt14986406/img';
+    final largeImageUrl = service?.logoUrl ?? posterUrl;
     return Builder(
       builder: (context) {
         final mobile = useMobileSettings;
@@ -437,8 +447,7 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
                       ClipRRect(
                         borderRadius: BorderRadius.circular(10),
                         child: SizedCachedImage(
-                          imageUrl:
-                              'https://images.metahub.space/poster/small/tt14986406/img',
+                          imageUrl: largeImageUrl,
                           cacheManager: AppImageCache.manager,
                           width: 80,
                           height: 80,
@@ -513,27 +522,26 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
                         'Show as another service',
                         style: AppText.body.copyWith(color: primary),
                       ),
-                      value: service != null,
+                      value: spoofOn,
                       activeThumbColor: mobile ? null : AppColors.accent,
-                      onChanged: (on) =>
-                          _setSpoofService(on ? SpoofService.crunchyroll : null),
+                      onChanged: _setSpoofEnabled,
                     ),
-                    if (service != null)
+                    if (spoofOn)
                       Wrap(
                         spacing: 8,
                         children: [
                           for (final s in SpoofService.values)
                             ChoiceChip(
                               label: Text(s.label),
-                              selected: s == service,
+                              selected: s == selectedProfile,
                               selectedColor: accent.withValues(alpha: 0.18),
                               labelStyle: AppText.body.copyWith(
-                                color: s == service ? accent : primary,
-                                fontWeight: s == service
+                                color: s == selectedProfile ? accent : primary,
+                                fontWeight: s == selectedProfile
                                     ? FontWeight.w600
                                     : FontWeight.w500,
                               ),
-                              onSelected: (_) => _setSpoofService(s),
+                              onSelected: (_) => _setSpoofProfile(s),
                             ),
                         ],
                       ),
