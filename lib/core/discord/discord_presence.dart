@@ -250,7 +250,7 @@ class DiscordActivity {
     return {
       'name': name,
       'type': type,
-      if (resolvedAppId != null) 'application_id': resolvedAppId,
+      'application_id': ?resolvedAppId,
       if (details != null) 'details': details,
       if (state != null) 'state': state,
       if (assets.isNotEmpty) 'assets': assets,

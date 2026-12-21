@@ -306,7 +306,6 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
           if (_rpc.smallImageUrl.isNotEmpty)
             TvAlertAction(
               label: context.l10n.clear,
-              destructive: true,
               onTap: () => Navigator.of(context, rootNavigator: true).pop(''),
             ),
           TvAlertAction(
