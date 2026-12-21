@@ -8,11 +8,15 @@ import 'discord_config.dart';
 import 'discord_gateway.dart';
 import 'discord_presence.dart';
 
+@visibleForTesting
+bool? debugSupportsNativeDiscordPresenceOverride;
+
 bool get supportsNativeDiscordPresence =>
-    !kIsWeb &&
-    !isAppleTv &&
-    (defaultTargetPlatform == TargetPlatform.android ||
-        defaultTargetPlatform == TargetPlatform.iOS);
+    debugSupportsNativeDiscordPresenceOverride ??
+    (!kIsWeb &&
+        !isAppleTv &&
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS));
 
 /// Phone activity transport; the SDK owns authentication and reconnection.
 class DiscordSdkGateway extends DiscordGateway {

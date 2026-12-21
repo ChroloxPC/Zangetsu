@@ -18,6 +18,7 @@ Future<void> maybeShowUpdateDialog(
   BuildContext context, {
   bool manual = false,
 }) async {
+  if (!isAppSelfUpdateEnabled) return;
   final service = UpdateService();
   final info = await service.checkForUpdate(respectSkip: !manual);
   if (!context.mounted) return;
@@ -48,6 +49,7 @@ Future<void> showUpdateDialog(
   required UpdateInfo info,
   required UpdateService service,
 }) {
+  if (!isAppSelfUpdateEnabled) return Future<void>.value();
   final tv = _isTv;
   return showDialog<void>(
     context: context,
@@ -61,6 +63,7 @@ Future<void> showUpdateDialog(
 /// Confirmation shown when the user flips the "Beta updates" switch on, so it's
 /// never a silent opt-in. Returns true if they chose to join.
 Future<bool> confirmJoinBeta(BuildContext context) async {
+  if (!isAppSelfUpdateEnabled) return false;
   final tv = _isTv;
   final joined = await showDialog<bool>(
     context: context,

@@ -2,13 +2,16 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:watch_app/core/di/injector.dart';
+import 'package:watch_app/core/discord/discord_presence.dart';
 import 'package:watch_app/core/discord/discord_rpc.dart';
+import 'package:watch_app/core/discord/discord_sdk_gateway.dart';
 import 'package:watch_app/features/settings/discord_settings_screen.dart';
 
 class _Discord extends DiscordRpc {
   _Discord() : super(Dio());
   bool connected = true;
   bool active = true;
+  SpoofService? spoof;
   final preferences = <String, Object>{};
 
   @override
@@ -43,6 +46,14 @@ class _Discord extends DiscordRpc {
   @override
   bool get browsingShowsTitle => preferences['browsingTitle'] as bool? ?? true;
   @override
+  SpoofService? get spoofService =>
+      supportsNativeDiscordPresence ? spoof : null;
+  @override
+  Future<void> setSpoofService(SpoofService? service) async {
+    if (!supportsNativeDiscordPresence) return;
+    spoof = service;
+  }
+  @override
   Future<void> setEnabled(bool value) async => active = value;
   @override
   Future<void> setPresencePref(String key, Object value) async {
@@ -53,11 +64,15 @@ class _Discord extends DiscordRpc {
 void main() {
   late _Discord rpc;
   setUp(() async {
+    debugSupportsNativeDiscordPresenceOverride = true;
     await sl.reset();
     rpc = _Discord();
     sl.registerSingleton<DiscordRpc>(rpc);
   });
-  tearDown(() => sl.reset());
+  tearDown(() async {
+    debugSupportsNativeDiscordPresenceOverride = null;
+    await sl.reset();
+  });
 
   Widget screen() => const MaterialApp(home: DiscordSettingsScreen());
 
@@ -78,15 +93,39 @@ void main() {
       ]) {
         expect(find.text(label), findsNothing);
       }
-      expect(find.byType(Switch), findsNWidgets(3));
+      expect(find.byType(Switch), findsNWidgets(4));
       await tester.tap(find.byType(Switch).first);
       await tester.pumpAndSettle();
       expect(rpc.enabled, isFalse);
       await tester.tap(find.byType(Switch).at(1));
       await tester.pumpAndSettle();
       expect(rpc.preferences['showPaused'], isFalse);
+
+      await tester.scrollUntilVisible(
+        find.text('Show as another service'),
+        250,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.tap(find.text('Show as another service'));
+      await tester.pumpAndSettle();
+      expect(rpc.spoof, SpoofService.crunchyroll);
+      expect(find.text('Watching Crunchyroll'), findsOneWidget);
+      await tester.tap(find.text('Netflix'));
+      await tester.pumpAndSettle();
+      expect(rpc.spoof, SpoofService.netflix);
+      expect(find.text('Watching Netflix'), findsOneWidget);
     },
   );
+
+  testWidgets('hides service switch when Social SDK is unavailable', (
+    tester,
+  ) async {
+    debugSupportsNativeDiscordPresenceOverride = false;
+    await tester.pumpWidget(screen());
+    await tester.pumpAndSettle();
+    expect(find.byType(Switch), findsNWidgets(3));
+    expect(find.text('Show as another service'), findsNothing);
+  });
 
   testWidgets('Discord status offers four choices and saves the selection', (
     tester,
@@ -180,11 +219,13 @@ void main() {
       );
       expect(find.text('12:00'), findsOneWidget);
       expect(find.text('24:00'), findsOneWidget);
+      expect(find.text('on Zangetsu'), findsNothing);
+      expect(find.text('Open in Zangetsu'), findsNothing);
       expect(
         find.byWidgetPredicate(
           (widget) => widget is Image && widget.image is AssetImage,
         ),
-        findsOneWidget,
+        findsNothing,
       );
       expect(tester.takeException(), isNull);
     });

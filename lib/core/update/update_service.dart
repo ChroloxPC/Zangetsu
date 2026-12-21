@@ -10,6 +10,14 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../app_config.dart';
+
+@visibleForTesting
+bool? debugAppSelfUpdateEnabledOverride;
+
+bool get isAppSelfUpdateEnabled =>
+    debugAppSelfUpdateEnabledOverride ?? kAppSelfUpdateEnabled;
+
 /// A newer release found on GitHub (or the Codeberg backup).
 class UpdateInfo {
   const UpdateInfo({
@@ -69,6 +77,7 @@ class UpdateService {
   /// version the user chose to skip). Returns null on no-update or any error —
   /// callers must treat null as "nothing to do" (never throws).
   Future<UpdateInfo?> checkForUpdate({bool respectSkip = false}) async {
+    if (!isAppSelfUpdateEnabled) return null;
     try {
       final beta = await betaOptIn();
       final release = beta
@@ -170,6 +179,9 @@ class UpdateService {
     int expectedSize = 0,
     void Function(double progress)? onProgress,
   }) async {
+    if (!isAppSelfUpdateEnabled) {
+      throw StateError('App self-updates are disabled.');
+    }
     final dir = await getTemporaryDirectory();
     final path = '${dir.path}/zangetsu-update.apk';
     final file = File(path);
@@ -200,6 +212,7 @@ class UpdateService {
   /// permission first. Returns false if the permission was denied or the
   /// installer couldn't be launched.
   Future<bool> installApk(File apk) async {
+    if (!isAppSelfUpdateEnabled) return false;
     if (Platform.isAndroid) {
       final status = await Permission.requestInstallPackages.request();
       if (!status.isGranted) return false;

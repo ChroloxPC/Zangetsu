@@ -22,6 +22,8 @@ import '../../core/tv/tv_list_focusable.dart';
 import '../../core/tv/tv_row_list_nav.dart';
 import '../../core/tv/tv_text_field.dart';
 import '../../core/ui/states.dart';
+import 'bulk_install_dialog.dart';
+import 'bulk_install_plans.dart';
 import 'source_settings_screen.dart';
 import 'sources_search_field.dart';
 import 'sources_ui.dart';

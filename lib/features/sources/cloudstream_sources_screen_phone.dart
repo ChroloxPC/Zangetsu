@@ -194,7 +194,21 @@ class _CsReposTab extends StatelessWidget {
         else
           BlocBuilder<ActiveSourceCubit, String>(
             builder: (context, activeId) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (groups.any((g) => g.url.isNotEmpty))
+                  Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: InstallAllButton(
+                      compact: true,
+                      onPressed: () => showBulkInstallFlow(
+                        context,
+                        sectionTitle: context.l10n.cloudStream,
+                        prepare: () => cloudStreamBulkItems(),
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 6),
                 for (final group in groups)
                   _CsScreenRepoSection(
                     group: group,
@@ -794,11 +808,27 @@ class _CsScreenRepoSectionState extends State<_CsScreenRepoSection> {
                     ),
                     color: AppColors.surface2,
                     onSelected: (v) {
+                      if (v == 'install_all') {
+                        showBulkInstallFlow(
+                          context,
+                          sectionTitle: title,
+                          prepare: () => cloudStreamBulkItems(group: group),
+                        );
+                      }
                       if (v == 'check') _checkCsUpdates(context, group);
                       if (v == 'update') _applyCsRepoUpdates(context, group);
                       if (v == 'remove') _confirmDeleteCsRepo(context, group);
                     },
                     itemBuilder: (_) => [
+                      PopupMenuItem(
+                        value: 'install_all',
+                        child: Text(
+                          'Install all',
+                          style: AppText.body.copyWith(
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                      ),
                       PopupMenuItem(
                         value: 'check',
                         child: Text(

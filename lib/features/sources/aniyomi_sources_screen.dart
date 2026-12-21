@@ -33,6 +33,8 @@ import '../../core/tv/tv_text_field.dart';
 import '../../core/ui/states.dart';
 import 'aniyomi_repo_tab.dart'
     show kAniyomiReposBoxName, AniyomiAddRepoDialog, AniyomiRepoTab;
+import 'bulk_install_dialog.dart';
+import 'bulk_install_plans.dart';
 import 'source_language_sheet.dart';
 import 'sources_search_field.dart';
 import 'sources_ui.dart';

@@ -24,6 +24,7 @@ import '../../core/tracker/tracker_hub.dart';
 import '../../core/notify/notification_service.dart';
 import '../../core/ui/global_messenger.dart';
 import '../../core/update/extension_auto_updater.dart';
+import '../../core/update/update_service.dart' show isAppSelfUpdateEnabled;
 import '../../core/provider/cloudstream_provider.dart';
 import '../../core/provider/provider_manager.dart';
 import '../../core/mangayomi/mangayomi_cloudflare.dart';
@@ -280,7 +281,7 @@ class _HomeViewState extends State<_HomeView>
     _updateChecked = true;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
-      await maybeShowUpdateDialog(context);
+      if (isAppSelfUpdateEnabled) await maybeShowUpdateDialog(context);
       if (mounted) await maybeShowCommunitySheet(context);
       if (mounted) await maybeShowAnnouncement(context);
     });

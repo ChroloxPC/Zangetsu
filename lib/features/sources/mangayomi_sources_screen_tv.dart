@@ -100,35 +100,54 @@ class _MangayomiTvViewState extends State<_MangayomiTvView> {
             if (_tab == 1)
               Padding(
                 padding: const EdgeInsets.fromLTRB(40, 0, 40, 12),
-                child: TvListFocusable(
-                  onTap: host._addRepository,
-                  waitForKeyUp: true,
-                  semanticLabel: 'Add repository',
-                  child: ExcludeSemantics(
-                    child: Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: 14,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppColors.surface,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(Icons.add, color: AppColors.accent, size: 18),
-                          const SizedBox(width: 8),
-                          Text(
-                            'Add repository',
-                            style: AppText.headline.copyWith(
-                              color: AppColors.accent,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: TvListFocusable(
+                        onTap: host._addRepository,
+                        waitForKeyUp: true,
+                        semanticLabel: 'Add repository',
+                        child: ExcludeSemantics(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 20,
+                              vertical: 14,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.surface,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.add,
+                                  color: AppColors.accent,
+                                  size: 18,
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  'Add repository',
+                                  style: AppText.headline.copyWith(
+                                    color: AppColors.accent,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                        ],
+                        ),
                       ),
                     ),
-                  ),
+                    const SizedBox(width: 12),
+                    InstallAllButton(
+                      onPressed: () => showBulkInstallFlow(
+                        context,
+                        sectionTitle: 'Mangayomi (Streaming)',
+                        prepare: () => mangayomiBulkItems(
+                          allowedTypes: const {MangayomiContentType.video},
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             Expanded(child: _tab == 0 ? _installedList() : _repositoriesList()),
@@ -543,6 +562,18 @@ class _MangayomiTvViewState extends State<_MangayomiTvView> {
                 spacing: 8,
                 runSpacing: 4,
                 children: [
+                  _MangayomiTvTextAction(
+                    label: 'Install all',
+                    semanticLabel: '$title, install all',
+                    onTap: () => showBulkInstallFlow(
+                      context,
+                      sectionTitle: title,
+                      prepare: () => mangayomiBulkItems(
+                        repository: repository,
+                        allowedTypes: const {MangayomiContentType.video},
+                      ),
+                    ),
+                  ),
                   _MangayomiTvTextAction(
                     label: context.l10n.checkUpdates,
                     semanticLabel: '$title, check updates',

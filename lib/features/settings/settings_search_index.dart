@@ -20,7 +20,9 @@
 /// a rendered setting isn't indexed, so this can't quietly rot.
 library;
 
+import '../../core/discord/discord_sdk_gateway.dart';
 import '../../core/playback/playback_prefs.dart';
+import '../../core/update/update_service.dart';
 import '../../l10n/app_localizations.dart';
 import 'settings_hierarchy.dart';
 import 'settings_provider_search.dart';
@@ -693,6 +695,8 @@ Iterable<MobileSettingsResult> mobileSettingsLeaves(
     'presenceShowWhenPaused' ||
     'presenceBrowsingTitle' ||
     'disconnect' => discordConnected,
+    'discordSpoofService' => discordConnected && supportsNativeDiscordPresence,
+    'checkForUpdates' || 'betaUpdates' => isAppSelfUpdateEnabled,
     'settingsGlassQuality' ||
     'settingsGlassBlur' ||
     'settingsNavVisibility' ||
@@ -1211,6 +1215,7 @@ List<_MobileLeafGroup> _mobileLeafGroups(AppLocalizations l) => [
       ('discordOnlineStatus', l.discordOnlineStatus, ''),
       ('presenceShowWhenPaused', l.presenceShowWhenPaused, ''),
       ('presenceBrowsingTitle', l.presenceBrowsingTitle, ''),
+      ('discordSpoofService', 'Show as another service', 'crunchyroll netflix'),
       ('disconnect', l.disconnect, ''),
     ],
     null,

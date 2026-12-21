@@ -67,6 +67,7 @@ void main() {
   late BuildContext homeContext;
 
   setUp(() {
+    debugAppSelfUpdateEnabledOverride = true;
     service = _FakeUpdateService();
     showLate = ValueNotifier(false);
     homeNode = FocusNode(debugLabel: 'home-play');
@@ -74,6 +75,7 @@ void main() {
   });
 
   tearDown(() async {
+    debugAppSelfUpdateEnabledOverride = null;
     showLate.dispose();
     homeNode.dispose();
     lateNode.dispose();

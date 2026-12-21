@@ -99,34 +99,51 @@ class _ZTvViewState extends State<_ZTvView> {
               if (_tab == 1)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(40, 0, 40, 12),
-                  child: TvListFocusable(
-                    onTap: _showAddRepoDialog,
-                    semanticLabel: context.l10n.addRepo,
-                    child: ExcludeSemantics(
-                      child: Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 20,
-                          vertical: 14,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppColors.surface,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(Icons.add, color: AppColors.accent, size: 18),
-                            const SizedBox(width: 8),
-                            Text(
-                              context.l10n.addRepo,
-                              style: AppText.headline.copyWith(
-                                color: AppColors.accent,
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: TvListFocusable(
+                          onTap: _showAddRepoDialog,
+                          semanticLabel: context.l10n.addRepo,
+                          child: ExcludeSemantics(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 20,
+                                vertical: 14,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.surface,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.add,
+                                    color: AppColors.accent,
+                                    size: 18,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    context.l10n.addRepo,
+                                    style: AppText.headline.copyWith(
+                                      color: AppColors.accent,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-                          ],
+                          ),
                         ),
                       ),
-                    ),
+                      const SizedBox(width: 12),
+                      InstallAllButton(
+                        onPressed: () => showBulkInstallFlow(
+                          context,
+                          sectionTitle: 'Zangetsu',
+                          prepare: () => zangetsuBulkItems(),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               Expanded(
@@ -885,6 +902,29 @@ class _ZTvRepoHeader extends StatelessWidget {
               spacing: 8,
               runSpacing: 4,
               children: [
+                TvListFocusable(
+                  onTap: () => showBulkInstallFlow(
+                    context,
+                    sectionTitle: repo.displayName,
+                    prepare: () => zangetsuBulkItems(repo: repo),
+                  ),
+                  semanticLabel: '${repo.displayName}, install all',
+                  child: ExcludeSemantics(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                      child: Text(
+                        'Install all',
+                        style: AppText.caption.copyWith(
+                          color: AppColors.accent,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
                 TvListFocusable(
                   onTap: () =>
                       context.read<SourcesBloc>().add(RepoRefreshed(repo.url)),

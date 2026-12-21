@@ -161,4 +161,13 @@ void main() {
       );
     });
   });
+
+  group('SpoofService', () {
+    test('fromKey maps crunchyroll, netflix, and null/unknown', () {
+      expect(SpoofService.fromKey('crunchyroll'), SpoofService.crunchyroll);
+      expect(SpoofService.fromKey('netflix'), SpoofService.netflix);
+      expect(SpoofService.fromKey(null), isNull);
+      expect(SpoofService.fromKey('other'), isNull);
+    });
+  });
 }

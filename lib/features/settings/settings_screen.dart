@@ -1507,10 +1507,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
       icon: Icons.info_outline_rounded,
       title: l10n.about,
       subtitle: 'v$kAppVersion',
-      keywords:
-          'about version app info license developers credits team '
-          'contributors social discord telegram how it works guide '
-          'check updates upgrade latest beta prerelease support donate coffee',
+      keywords: isAppSelfUpdateEnabled
+          ? 'about version app info license developers credits team '
+              'contributors social discord telegram how it works guide '
+              'check updates upgrade latest beta prerelease support donate coffee'
+          : 'about version app info license developers credits team '
+              'contributors social discord telegram how it works guide '
+              'support donate coffee',
       onTapContext: (rowContext) => _push(
         const AboutSettingsScreen(),
         originRect: _originFor(rowContext),

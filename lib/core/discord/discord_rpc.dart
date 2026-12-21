@@ -8,8 +8,11 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:watch_app/core/hive/safe_box.dart';
 import 'package:hive/hive.dart';
 
+import '../di/injector.dart';
 import '../platform/apple_tv.dart';
 import '../privacy/incognito_mode.dart';
+import '../profiles/profile_scope.dart';
+import '../profiles/viewer_profile.dart';
 import 'discord_auth.dart';
 import 'discord_config.dart';
 import 'discord_gateway.dart';
@@ -57,6 +60,18 @@ class DiscordRpc {
   final Map<String, String> _assetCache = {}; // posterUrl -> "mp:..." key
   Timer? _clearTimer;
   Timer? _presenceSendTimer;
+  VoidCallback? _profileListener;
+  ({
+    String title,
+    String? episodeLabel,
+    String? posterUrl,
+    Duration position,
+    Duration duration,
+    bool playing,
+    String? openUrl,
+    DateTime updatedAt,
+  })?
+  _lastWatching;
 
   /// Android pauses (and sometimes disposes) the player when the native
   /// surface attaches. Immediate clear would wipe Watching; a short delay
@@ -66,7 +81,8 @@ class DiscordRpc {
   bool get enabled => _enabled;
   bool get loggedIn => _accessToken != null && _accessToken!.isNotEmpty;
 
-  /// Account profile from /users/@me (username, display name, avatar).
+  /// Account profile from /users/@me (id, username, display name, avatar).
+  String get userId => _box.get('userId', defaultValue: '') as String;
   String get username => _box.get('username', defaultValue: '') as String;
   String get displayName => _box.get('displayName', defaultValue: '') as String;
   String get avatarUrl => _box.get('avatarUrl', defaultValue: '') as String;
@@ -96,6 +112,14 @@ class DiscordRpc {
     await DiscordTokenStore.clear();
     // Incognito pauses presence: flipping it on drops the connection, off resumes.
     IncognitoMode.notifier.addListener(_onIncognitoChanged);
+    if (_profileListener == null && sl.isRegistered<ViewerProfileStore>()) {
+      _profileListener = () {
+        if (_lastWatching != null && _allowed) {
+          unawaited(_repushLastWatching(immediate: true));
+        }
+      };
+      sl<ViewerProfileStore>().contextRevision.addListener(_profileListener!);
+    }
     debugPrint(
       '[discord] start enabled=$_enabled loggedIn=$loggedIn '
       'configured=${DiscordConfig.configured} incognito=${IncognitoMode.on} '
@@ -365,6 +389,7 @@ class DiscordRpc {
       final id = '${d['id'] ?? ''}';
       final username = '${d['username'] ?? ''}';
       final display = '${d['global_name'] ?? d['username'] ?? ''}';
+      await _box.put('userId', id);
       await _box.put('username', username);
       await _box.put('displayName', display);
       await _box.put(
@@ -384,6 +409,7 @@ class DiscordRpc {
       'accessToken',
       'refreshToken',
       'expiresAt',
+      'userId',
       'username',
       'displayName',
       'avatarUrl',
@@ -392,6 +418,7 @@ class DiscordRpc {
     }
     _accessToken = null;
     _current = null;
+    _lastWatching = null;
     debugPrint('[discord] logged out');
   }
 
@@ -449,6 +476,65 @@ class DiscordRpc {
     if (key == 'presenceStatus' && _canRun) _queuePresenceSend();
   }
 
+  String _spoofKey() {
+    final profileId = sl.isRegistered<ViewerProfileStore>()
+        ? sl<ViewerProfileStore>().dataProfileId
+        : kDefaultProfileId;
+    final accountSuffix = userId.isNotEmpty
+        ? userId
+        : (username.isNotEmpty ? username : '');
+    final baseKey = accountSuffix.isEmpty
+        ? 'spoofService'
+        : 'spoofService:$accountSuffix';
+    return profileScopedKey(profileId, baseKey);
+  }
+
+  /// Per-user spoof service selection (only available on the Social SDK path).
+  SpoofService? get spoofService {
+    if (!supportsNativeDiscordPresence) return null;
+    return SpoofService.fromKey(_box.get(_spoofKey()) as String?);
+  }
+
+  /// Saves [service] for the current user and updates Discord immediately if
+  /// playback presence is active.
+  Future<void> setSpoofService(SpoofService? service) async {
+    if (!supportsNativeDiscordPresence) return;
+    final key = _spoofKey();
+    if (service == null) {
+      await _box.delete(key);
+    } else {
+      await _box.put(key, service.name);
+    }
+    if (_lastWatching != null && _allowed) {
+      await _repushLastWatching(immediate: true);
+    }
+  }
+
+  Future<void> _repushLastWatching({bool immediate = false}) async {
+    final w = _lastWatching;
+    if (w == null || !_allowed) return;
+    var pos = w.position;
+    if (w.playing) {
+      final elapsed = DateTime.now().difference(w.updatedAt);
+      if (elapsed > Duration.zero) {
+        pos = pos + elapsed;
+        if (w.duration > Duration.zero && pos > w.duration) {
+          pos = w.duration;
+        }
+      }
+    }
+    await _applyWatching(
+      title: w.title,
+      episodeLabel: w.episodeLabel,
+      posterUrl: w.posterUrl,
+      position: pos,
+      duration: w.duration,
+      playing: w.playing,
+      openUrl: w.openUrl,
+      immediate: immediate,
+    );
+  }
+
   Future<void> setWatching({
     required String title,
     String? episodeLabel,
@@ -467,6 +553,37 @@ class DiscordRpc {
       clear();
       return;
     }
+    _lastWatching = (
+      title: title,
+      episodeLabel: episodeLabel,
+      posterUrl: posterUrl,
+      position: position,
+      duration: duration,
+      playing: playing,
+      openUrl: openUrl,
+      updatedAt: DateTime.now(),
+    );
+    await _applyWatching(
+      title: title,
+      episodeLabel: episodeLabel,
+      posterUrl: posterUrl,
+      position: position,
+      duration: duration,
+      playing: playing,
+      openUrl: openUrl,
+    );
+  }
+
+  Future<void> _applyWatching({
+    required String title,
+    String? episodeLabel,
+    String? posterUrl,
+    required Duration position,
+    required Duration duration,
+    required bool playing,
+    String? openUrl,
+    bool immediate = false,
+  }) async {
     _cancelScheduledClear();
     final revision = ++_presenceRevision;
     final ts = discordPlaybackTimestamps(
@@ -475,45 +592,103 @@ class DiscordRpc {
       playing: playing,
     );
     final large = await _resolveLarge(posterUrl);
-    final logo = await _appLogoKey();
+    final useSdk = supportsNativeDiscordPresence;
+    final logo = useSdk ? null : await _appLogoKey();
     if (revision != _presenceRevision || !_allowed) return;
-    final details = (episodeLabel == null && detailsSrc == 'episode')
-        ? null
-        : discordSourceLine(
-            detailsSrc,
+    final service = useSdk ? spoofService : null;
+    if (useSdk) {
+      if (service != null) {
+        _current = DiscordActivity(
+          name: service.label,
+          type: 3, // Watching
+          details: title,
+          state: (episodeLabel != null && episodeLabel.isNotEmpty)
+              ? episodeLabel
+              : null,
+          largeImage: large,
+          largeText: title,
+          smallImage: null,
+          smallText: null,
+          startMs: ts.startMs,
+          endMs: ts.endMs,
+          buttons: const [],
+        );
+      } else {
+        final details = (episodeLabel == null && detailsSrc == 'episode')
+            ? null
+            : discordSourceLine(
+                detailsSrc,
+                title: title,
+                episode: episodeLabel,
+                appText: DiscordConfig.appName,
+              );
+        final state = stateSrc == 'app'
+            ? null
+            : discordSourceLine(
+                stateSrc,
+                title: title,
+                episode: episodeLabel,
+                appText: '',
+              );
+        _current = DiscordActivity(
+          name: discordSourceLine(
+            nameSrc,
             title: title,
             episode: episodeLabel,
             appText: DiscordConfig.appName,
-          );
-    var buttonLabel = presenceButtonLabel;
-    if (buttonLabel.isEmpty) buttonLabel = 'Open in Zangetsu';
-    _current = DiscordActivity(
-      name: discordSourceLine(
-        nameSrc,
-        title: title,
-        episode: episodeLabel,
-        appText: DiscordConfig.appName,
-      ),
-      type: 3, // Watching
-      details: details,
-      state: discordSourceLine(
-        stateSrc,
-        title: title,
-        episode: episodeLabel,
-        appText: 'on ${DiscordConfig.appName}',
-      ),
-      largeImage: large,
-      largeText: title,
-      smallImage: smallImageSrc == 'logo' && large != null ? logo : null,
-      smallText: 'Watching on ${DiscordConfig.appName}',
-      startMs: ts.startMs,
-      endMs: ts.endMs,
-      buttons: showPresenceButton && openUrl != null
-          ? [(label: buttonLabel, url: openUrl)]
-          : const [],
-    );
+          ),
+          type: 3, // Watching
+          details: details,
+          state: (state != null && state.isNotEmpty) ? state : null,
+          largeImage: large,
+          largeText: title,
+          smallImage: null,
+          smallText: null,
+          startMs: ts.startMs,
+          endMs: ts.endMs,
+          buttons: const [],
+        );
+      }
+    } else {
+      final details = (episodeLabel == null && detailsSrc == 'episode')
+          ? null
+          : discordSourceLine(
+              detailsSrc,
+              title: title,
+              episode: episodeLabel,
+              appText: DiscordConfig.appName,
+            );
+      var buttonLabel = presenceButtonLabel;
+      if (buttonLabel.isEmpty) buttonLabel = 'Open in Zangetsu';
+      _current = DiscordActivity(
+        name: discordSourceLine(
+          nameSrc,
+          title: title,
+          episode: episodeLabel,
+          appText: DiscordConfig.appName,
+        ),
+        type: 3, // Watching
+        details: details,
+        state: discordSourceLine(
+          stateSrc,
+          title: title,
+          episode: episodeLabel,
+          appText: 'on ${DiscordConfig.appName}',
+        ),
+        largeImage: large,
+        largeText: title,
+        smallImage: smallImageSrc == 'logo' && large != null ? logo : null,
+        smallText: 'Watching on ${DiscordConfig.appName}',
+        startMs: ts.startMs,
+        endMs: ts.endMs,
+        buttons: showPresenceButton && openUrl != null
+            ? [(label: buttonLabel, url: openUrl)]
+            : const [],
+      );
+    }
     debugPrint(
       '[discord] setWatching "$title" ${episodeLabel ?? ''} '
+      'service=${service?.label ?? 'off'} '
       'playing=$playing pos=${position.inSeconds}s dur=${duration.inSeconds}s '
       'bar=${ts.startMs != null && ts.endMs != null}'
       '${duration <= Duration.zero ? " (end=null until duration known)" : ""} '
@@ -521,7 +696,13 @@ class DiscordRpc {
       'gateway=${_gateway != null} readySend=$_canRun',
     );
     if (_canRun) {
-      _queuePresenceSend();
+      if (immediate) {
+        _presenceSendTimer?.cancel();
+        _presenceSendTimer = null;
+        _gateway?.setPresence(_current, status: presenceStatus);
+      } else {
+        _queuePresenceSend();
+      }
     } else {
       debugPrint('[discord] setWatching held, not sent ($_skipReason)');
     }
@@ -532,10 +713,12 @@ class DiscordRpc {
       debugPrint('[discord] setBrowsing skipped ($_skipReason)');
       return;
     }
+    _lastWatching = null;
     _cancelScheduledClear();
     final revision = ++_presenceRevision;
     final large = await _resolveLarge(posterUrl);
-    final logo = await _appLogoKey();
+    final useSdk = supportsNativeDiscordPresence;
+    final logo = useSdk ? null : await _appLogoKey();
     if (revision != _presenceRevision || !_allowed) return;
     _current = DiscordActivity(
       name: DiscordConfig.appName,
@@ -545,7 +728,9 @@ class DiscordRpc {
           : 'Browsing',
       largeImage: large,
       largeText: title ?? DiscordConfig.appName,
-      smallImage: smallImageSrc == 'logo' && large != null ? logo : null,
+      smallImage: !useSdk && smallImageSrc == 'logo' && large != null
+          ? logo
+          : null,
     );
     debugPrint(
       '[discord] setBrowsing ${title ?? "(app)"} image=${_current!.largeImage} '
@@ -574,6 +759,7 @@ class DiscordRpc {
   /// (no follow-up presence) still clears after the delay.
   void clear({Duration delay = Duration.zero}) {
     _presenceRevision++;
+    _lastWatching = null;
     _clearTimer?.cancel();
     if (delay <= Duration.zero) {
       _applyClear();
@@ -596,6 +782,7 @@ class DiscordRpc {
     _presenceSendTimer = null;
     debugPrint('[discord] clear presence gateway=${_gateway != null}');
     _current = null;
+    _lastWatching = null;
     _gateway?.setPresence(null, status: presenceStatus);
   }
 
@@ -638,6 +825,7 @@ class DiscordRpc {
 
   Future<void> _disconnect() async {
     _presenceRevision++;
+    _lastWatching = null;
     final g = _gateway;
     _gateway = null;
     if (g == null) return;

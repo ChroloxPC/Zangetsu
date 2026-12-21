@@ -310,7 +310,20 @@ class _ZReposSection extends StatelessWidget {
         final installedKeys = state.installedKeys;
         final updatableKeys = state.updatableKeys;
         return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: InstallAllButton(
+                compact: true,
+                onPressed: () => showBulkInstallFlow(
+                  context,
+                  sectionTitle: 'Zangetsu',
+                  prepare: () => zangetsuBulkItems(),
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
             for (final repo in all)
               _ZRepoSection(
                 repo: repo,
@@ -668,6 +681,13 @@ class _ZRepoSectionState extends State<_ZRepoSection> {
                   color: AppColors.surface2,
                   onSelected: (v) {
                     if (v == 'remove') _remove(context);
+                    if (v == 'install_all') {
+                      showBulkInstallFlow(
+                        context,
+                        sectionTitle: repo.displayName,
+                        prepare: () => zangetsuBulkItems(repo: repo),
+                      );
+                    }
                     if (v == 'update') {
                       context.read<SourcesBloc>().add(RepoUpdated(repo.url));
                     }
@@ -676,6 +696,15 @@ class _ZRepoSectionState extends State<_ZRepoSection> {
                     }
                   },
                   itemBuilder: (_) => [
+                    PopupMenuItem(
+                      value: 'install_all',
+                      child: Text(
+                        'Install all',
+                        style: AppText.body.copyWith(
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                    ),
                     PopupMenuItem(
                       value: 'refresh',
                       child: Text(

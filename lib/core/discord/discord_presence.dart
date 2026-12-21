@@ -1,6 +1,21 @@
 import '../models/episode.dart';
 import '../models/episode_title.dart';
 
+/// Optional third-party streaming service name for Social SDK Rich Presence.
+enum SpoofService {
+  crunchyroll('Crunchyroll'),
+  netflix('Netflix');
+
+  const SpoofService(this.label);
+  final String label;
+
+  static SpoofService? fromKey(String? raw) => switch (raw) {
+    'crunchyroll' => SpoofService.crunchyroll,
+    'netflix' => SpoofService.netflix,
+    _ => null,
+  };
+}
+
 /// Presence "details" line: episode number plus a real title when we have one.
 /// Discord caps [details] at 128 characters.
 String? discordEpisodeLabel(Episode ep, {int? fallbackNumber}) {

@@ -3,6 +3,15 @@
 /// rename (`flutter pub run rename` or manual android/ios edits).
 const String kAppName = 'Zangetsu';
 
+/// Master switch for the app's own self-update checks, dialogs, APK download,
+/// and Settings entries. Does not affect source/extension updates.
+const bool kAppSelfUpdateEnabled = false;
+
+/// Master switch for app self-updates from GitHub/Codeberg Releases (startup
+/// and manual checks, update dialogs, APK download and install). Set to `true`
+/// to re-enable. Source extension updates are independent and stay enabled.
+const bool kAppSelfUpdateEnabled = false;
+
 /// Running app version shown in Settings/About. Populated from the real build
 /// (PackageInfo) at boot so it never goes stale; this literal is just the
 /// pre-boot fallback.

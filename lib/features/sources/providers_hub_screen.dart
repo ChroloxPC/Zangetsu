@@ -25,6 +25,8 @@ import '../../core/tv/tv_list_focusable.dart';
 import '../../core/ui/source_switcher.dart';
 import 'aniyomi_sources_screen.dart';
 import 'bloc/sources_state.dart';
+import 'bulk_install_dialog.dart';
+import 'bulk_install_plans.dart';
 import 'cloudstream_sources_screen.dart';
 import 'stremio_sources_screen.dart';
 import 'lnreader_sources_screen.dart';
@@ -200,7 +202,19 @@ class _HubPhoneView extends StatelessWidget {
           ),
           const SizedBox(height: 24),
           if (mangayomi != null) ...[
-            const _SectionLabel('ALL'),
+            Row(
+              children: [
+                const Expanded(child: _SectionLabel('ALL')),
+                InstallAllButton(
+                  compact: true,
+                  onPressed: () => showBulkInstallFlow(
+                    context,
+                    sectionTitle: 'All',
+                    prepare: () => mangayomiBulkItems(),
+                  ),
+                ),
+              ],
+            ),
             const SizedBox(height: 12),
             _EcoRow(
               icon: Icons.extension_rounded,
@@ -214,7 +228,19 @@ class _HubPhoneView extends StatelessWidget {
             ),
             const SizedBox(height: 28),
           ],
-          const _SectionLabel('STREAMING'),
+          Row(
+            children: [
+              const Expanded(child: _SectionLabel('STREAMING')),
+              InstallAllButton(
+                compact: true,
+                onPressed: () => showBulkInstallFlow(
+                  context,
+                  sectionTitle: 'Streaming',
+                  prepare: streamingSectionBulkItems,
+                ),
+              ),
+            ],
+          ),
           const SizedBox(height: 12),
           _EcoRow(
             icon: Icons.dns_rounded,
@@ -295,7 +321,19 @@ class _HubPhoneView extends StatelessWidget {
           // otherwise off-Android it would show as a header with no rows.
           if (showMihon || showLnReader) ...[
             const SizedBox(height: 28),
-            const _SectionLabel('MANGA & NOVEL'),
+            Row(
+              children: [
+                const Expanded(child: _SectionLabel('MANGA & NOVEL')),
+                InstallAllButton(
+                  compact: true,
+                  onPressed: () => showBulkInstallFlow(
+                    context,
+                    sectionTitle: 'Manga & Novel',
+                    prepare: mangaNovelSectionBulkItems,
+                  ),
+                ),
+              ],
+            ),
             const SizedBox(height: 12),
             if (showMihon)
               _EcoRow(
@@ -766,6 +804,18 @@ class _HubTvViewState extends State<_HubTvView> {
                         tint: _aniGreen,
                         onTap: () => _open(const AniyomiSourcesScreen()),
                       ),
+                    row(
+                      icon: Icons.download_for_offline_outlined,
+                      title: 'Install all (Streaming)',
+                      subtitle:
+                          'Install uninstalled extensions from added streaming repos',
+                      tint: AppColors.accent,
+                      onTap: () => showBulkInstallFlow(
+                        context,
+                        sectionTitle: 'Streaming',
+                        prepare: streamingSectionBulkItems,
+                      ),
+                    ),
                   ],
                 ),
               ),

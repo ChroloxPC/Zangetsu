@@ -6,6 +6,7 @@ import '../../core/di/injector.dart';
 import '../../core/discord/discord_config.dart';
 import '../../core/discord/discord_presence.dart';
 import '../../core/discord/discord_rpc.dart';
+import '../../core/discord/discord_sdk_gateway.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../l10n/l10n.dart';
@@ -362,6 +363,11 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
     if (mounted) setState(() {});
   }
 
+  Future<void> _setSpoofService(SpoofService? service) async {
+    await _rpc.setSpoofService(service);
+    if (mounted) setState(() {});
+  }
+
   SettingsTile _switchRow({
     required IconData icon,
     required String title,
@@ -390,6 +396,9 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
   Widget _preview() {
     const title = 'BLEACH: Thousand-Year Blood War';
     const episode = 'Episode 1 · The Blood Warfare';
+    final sdkAvailable = supportsNativeDiscordPresence;
+    final service = sdkAvailable ? _rpc.spoofService : null;
+    final connected = _rpc.loggedIn;
     return Builder(
       builder: (context) {
         final mobile = useMobileSettings;
@@ -416,7 +425,7 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Watching ${discordSourceLine(_rpc.nameSrc, title: title, episode: episode, appText: DiscordConfig.appName)}',
+                    'Watching ${service?.label ?? title}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: AppText.body.copyWith(color: primary),
@@ -425,54 +434,26 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      SizedBox(
-                        width: 88,
-                        height: 88,
-                        child: Stack(
-                          children: [
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(10),
-                              child: SizedCachedImage(
-                                imageUrl:
-                                    'https://images.metahub.space/poster/small/tt14986406/img',
-                                cacheManager: AppImageCache.manager,
-                                width: 80,
-                                height: 80,
-                                fit: BoxFit.cover,
-                                fadeInDuration: Duration.zero,
-                                errorWidget: (_, error, stackTrace) =>
-                                    Container(
-                                      width: 80,
-                                      height: 80,
-                                      color: mutedFill,
-                                      alignment: Alignment.center,
-                                      child: Icon(
-                                        Icons.movie_outlined,
-                                        color: secondary,
-                                      ),
-                                    ),
-                              ),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: SizedCachedImage(
+                          imageUrl:
+                              'https://images.metahub.space/poster/small/tt14986406/img',
+                          cacheManager: AppImageCache.manager,
+                          width: 80,
+                          height: 80,
+                          fit: BoxFit.cover,
+                          fadeInDuration: Duration.zero,
+                          errorWidget: (_, error, stackTrace) => Container(
+                            width: 80,
+                            height: 80,
+                            color: mutedFill,
+                            alignment: Alignment.center,
+                            child: Icon(
+                              Icons.movie_outlined,
+                              color: secondary,
                             ),
-                            Positioned(
-                              right: 0,
-                              bottom: 0,
-                              child: Container(
-                                padding: const EdgeInsets.all(2),
-                                decoration: BoxDecoration(
-                                  color: cardBg,
-                                  shape: BoxShape.circle,
-                                ),
-                                child: ClipOval(
-                                  child: Image.asset(
-                                    'assets/icon/app_icon.png',
-                                    width: 28,
-                                    height: 28,
-                                    excludeFromSemantics: true,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
+                          ),
                         ),
                       ),
                       const SizedBox(width: 16),
@@ -480,29 +461,21 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              discordSourceLine(
-                                _rpc.detailsSrc,
-                                title: title,
-                                episode: episode,
-                                appText: DiscordConfig.appName,
+                            if (service != null) ...[
+                              Text(
+                                title,
+                                style: AppText.body.copyWith(
+                                  fontSize: 13,
+                                  color: secondary,
+                                ),
                               ),
+                              const SizedBox(height: 6),
+                            ],
+                            Text(
+                              episode,
                               style: AppText.headline.copyWith(
                                 height: 1.3,
                                 color: primary,
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              discordSourceLine(
-                                _rpc.stateSrc,
-                                title: title,
-                                episode: episode,
-                                appText: 'on ${DiscordConfig.appName}',
-                              ),
-                              style: AppText.body.copyWith(
-                                fontSize: 13,
-                                color: secondary,
                               ),
                             ),
                           ],
@@ -532,26 +505,39 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 14),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 11,
-                    ),
-                    decoration: BoxDecoration(
-                      color: mutedFill,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Text(
-                      context.l10n.presenceButtonLabelHint,
-                      textAlign: TextAlign.center,
-                      style: AppText.body.copyWith(
-                        color: secondary,
-                        fontSize: 13,
+                  if (connected && sdkAvailable) ...[
+                    const SizedBox(height: 8),
+                    SwitchListTile.adaptive(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                        'Show as another service',
+                        style: AppText.body.copyWith(color: primary),
                       ),
+                      value: service != null,
+                      activeThumbColor: mobile ? null : AppColors.accent,
+                      onChanged: (on) =>
+                          _setSpoofService(on ? SpoofService.crunchyroll : null),
                     ),
-                  ),
+                    if (service != null)
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          for (final s in SpoofService.values)
+                            ChoiceChip(
+                              label: Text(s.label),
+                              selected: s == service,
+                              selectedColor: accent.withValues(alpha: 0.18),
+                              labelStyle: AppText.body.copyWith(
+                                color: s == service ? accent : primary,
+                                fontWeight: s == service
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                              ),
+                              onSelected: (_) => _setSpoofService(s),
+                            ),
+                        ],
+                      ),
+                  ],
                 ],
               ),
             ),

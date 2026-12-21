@@ -17,6 +17,8 @@ import '../../core/theme/app_text.dart';
 import '../../core/ui/app_dialog.dart';
 import '../../core/ui/states.dart';
 import 'sources_search_field.dart';
+import 'bulk_install_dialog.dart';
+import 'bulk_install_plans.dart';
 import '../../l10n/l10n.dart';
 
 /// Hive box name for persisted Mihon repo URLs.
@@ -52,6 +54,14 @@ class MihonAddRepoDialog extends StatefulWidget {
 
 class _MihonAddRepoDialogState extends State<MihonAddRepoDialog> {
   final _urlCtrl = TextEditingController();
+
+  @override
+  void didUpdateWidget(covariant _MihonRepoSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.bulkRev != widget.bulkRev) {
+      _loadInstalledState();
+    }
+  }
 
   @override
   void dispose() {
@@ -135,7 +145,7 @@ class _MihonAddRepoDialogState extends State<MihonAddRepoDialog> {
 /// Structural twin of `AniyomiRepoTab`
 /// (`lib/features/sources/aniyomi_repo_tab.dart`) — deliberately duplicated
 /// rather than shared (spec Decision 3).
-class MihonRepoTab extends StatelessWidget {
+class MihonRepoTab extends StatefulWidget {
   const MihonRepoTab({
     super.key,
     required this.repoUrls,
@@ -159,8 +169,15 @@ class MihonRepoTab extends StatelessWidget {
   final bool Function(String pkg)? installedPkgsFn;
 
   @override
+  State<MihonRepoTab> createState() => _MihonRepoTabState();
+}
+
+class _MihonRepoTabState extends State<MihonRepoTab> {
+  int _bulkRev = 0;
+
+  @override
   Widget build(BuildContext context) {
-    if (repoUrls.isEmpty) {
+    if (widget.repoUrls.isEmpty) {
       return EmptyState(
         icon: Icons.extension_outlined,
         message: context.l10n.noMihonReposAddedYetNTapAddMihonRepoToAddOne,
@@ -172,16 +189,43 @@ class MihonRepoTab extends StatelessWidget {
       onRefresh: () async {},
       child: ListView.builder(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
-        itemCount: repoUrls.length,
-        itemBuilder: (_, i) => _MihonRepoSection(
-          url: repoUrls[i],
-          onRemove: () => onRemoveRepo(repoUrls[i]),
-          query: query,
-          fetchIndexFn: fetchIndexFn,
-          installFn: installFn,
-          uninstallFn: uninstallFn,
-          installedPkgsFn: installedPkgsFn,
-        ),
+        itemCount: widget.repoUrls.length + 1,
+        itemBuilder: (_, i) {
+          if (i == 0) {
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: InstallAllButton(
+                  compact: true,
+                  onPressed: () => showBulkInstallFlow(
+                    context,
+                    sectionTitle: context.l10n.mihon,
+                    prepare: () => mihonBulkItems(
+                      fetchIndexFn: widget.fetchIndexFn,
+                      installFn: widget.installFn,
+                      installedPkgsFn: widget.installedPkgsFn,
+                    ),
+                    onFinished: () {
+                      if (mounted) setState(() => _bulkRev++);
+                    },
+                  ),
+                ),
+              ),
+            );
+          }
+          final url = widget.repoUrls[i - 1];
+          return _MihonRepoSection(
+            url: url,
+            onRemove: () => widget.onRemoveRepo(url),
+            query: widget.query,
+            bulkRev: _bulkRev,
+            fetchIndexFn: widget.fetchIndexFn,
+            installFn: widget.installFn,
+            uninstallFn: widget.uninstallFn,
+            installedPkgsFn: widget.installedPkgsFn,
+          );
+        },
       ),
     );
   }
@@ -196,6 +240,7 @@ class _MihonRepoSection extends StatefulWidget {
     required this.url,
     required this.onRemove,
     this.query = '',
+    this.bulkRev = 0,
     this.fetchIndexFn,
     this.installFn,
     this.uninstallFn,
@@ -209,6 +254,7 @@ class _MihonRepoSection extends StatefulWidget {
   /// Live search query — filters the fetched entries; a non-empty query also
   /// forces the section open so matches are visible.
   final String query;
+  final int bulkRev;
   final Future<List<AniyomiRepoEntry>> Function(String url)? fetchIndexFn;
   final Future<void> Function(AniyomiRepoEntry entry)? installFn;
   final Future<void> Function(String pkg)? uninstallFn;
@@ -252,6 +298,14 @@ class _MihonRepoSectionState extends State<_MihonRepoSection> {
     _langPrefs?.addListener(_onLangsChanged);
     _loadInstalledState();
     _fetchCatalog();
+  }
+
+  @override
+  void didUpdateWidget(covariant _MihonRepoSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.bulkRev != widget.bulkRev) {
+      _loadInstalledState();
+    }
   }
 
   @override
@@ -540,6 +594,22 @@ class _MihonRepoSectionState extends State<_MihonRepoSection> {
                   ),
                   color: AppColors.surface2,
                   onSelected: (v) {
+                    if (v == 'install_all') {
+                      showBulkInstallFlow(
+                        context,
+                        sectionTitle: _repoDisplayName,
+                        prepare: () => mihonBulkItems(
+                          repoUrl: widget.url,
+                          preloadedEntries: _entries,
+                          fetchIndexFn: widget.fetchIndexFn,
+                          installFn: widget.installFn,
+                          installedPkgsFn: widget.installedPkgsFn,
+                        ),
+                        onFinished: () {
+                          if (mounted) setState(_loadInstalledState);
+                        },
+                      );
+                    }
                     if (v == 'refresh') _fetchCatalog();
                     if (v == 'check' && !_checking) _checkForUpdates();
                     if (v == 'update_all') _updateAll();
@@ -552,6 +622,15 @@ class _MihonRepoSectionState extends State<_MihonRepoSection> {
                     final pendingUpdates =
                         mgr?.updatesFor(widget.url) ?? const [];
                     return [
+                      PopupMenuItem(
+                        value: 'install_all',
+                        child: Text(
+                          'Install all',
+                          style: AppText.body.copyWith(
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                      ),
                       PopupMenuItem(
                         value: 'refresh',
                         child: Text(

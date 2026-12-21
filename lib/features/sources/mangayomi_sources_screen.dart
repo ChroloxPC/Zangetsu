@@ -21,6 +21,8 @@ import '../../core/ui/source_icon_tile.dart';
 import '../../core/ui/states.dart';
 import 'package:zangetsu_source_bridge/zangetsu_source_bridge.dart';
 
+import 'bulk_install_dialog.dart';
+import 'bulk_install_plans.dart';
 import 'source_language_sheet.dart';
 import 'source_prefs_screen.dart';
 import 'sources_search_field.dart';
@@ -802,6 +804,26 @@ class _MangayomiSourcesScreenState extends State<MangayomiSourcesScreen>
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
         children: [
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: InstallAllButton(
+              compact: true,
+              onPressed: () {
+                final type = _typeFilter;
+                final label = type == null
+                    ? 'Mangayomi'
+                    : 'Mangayomi (${_contentType(type)})';
+                showBulkInstallFlow(
+                  context,
+                  sectionTitle: label,
+                  prepare: () => mangayomiBulkItems(
+                    allowedTypes: type == null ? null : {type},
+                  ),
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 6),
           for (final repository in repositories)
             _repositorySection(repository, offered),
         ],
@@ -896,12 +918,27 @@ class _MangayomiSourcesScreenState extends State<MangayomiSourcesScreen>
                     color: AppColors.textSecondary,
                   ),
                   onSelected: (action) {
+                    if (action == 'install_all') {
+                      final type = _typeFilter;
+                      showBulkInstallFlow(
+                        context,
+                        sectionTitle: _repositoryName(repository),
+                        prepare: () => mangayomiBulkItems(
+                          repository: repository,
+                          allowedTypes: type == null ? null : {type},
+                        ),
+                      );
+                    }
                     if (action == 'check') {
                       _refreshRepositories(repository: repository);
                     }
                     if (action == 'remove') _removeRepository(repository);
                   },
                   itemBuilder: (_) => const [
+                    PopupMenuItem(
+                      value: 'install_all',
+                      child: Text('Install all'),
+                    ),
                     PopupMenuItem(
                       value: 'check',
                       child: Text('Check for updates'),

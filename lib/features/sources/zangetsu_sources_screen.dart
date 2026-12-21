@@ -21,6 +21,8 @@ import '../../core/tv/tv_text_field.dart';
 import '../../core/ui/source_switcher.dart';
 import '../../core/ui/states.dart';
 import 'bloc/sources_bloc.dart';
+import 'bulk_install_dialog.dart';
+import 'bulk_install_plans.dart';
 import 'locked_sources_banner.dart';
 import 'bloc/sources_event.dart';
 import 'bloc/sources_state.dart';

@@ -139,34 +139,51 @@ class _CsTvViewState extends State<_CsTvView> {
             if (_tab == 1)
               Padding(
                 padding: const EdgeInsets.fromLTRB(40, 0, 40, 12),
-                child: TvListFocusable(
-                  onTap: _showAddCsRepoDialog,
-                  semanticLabel: context.l10n.addCSRepo,
-                  child: ExcludeSemantics(
-                    child: Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: 14,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppColors.surface,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(Icons.add, color: AppColors.accent, size: 18),
-                          const SizedBox(width: 8),
-                          Text(
-                            context.l10n.addCSRepo,
-                            style: AppText.headline.copyWith(
-                              color: AppColors.accent,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: TvListFocusable(
+                        onTap: _showAddCsRepoDialog,
+                        semanticLabel: context.l10n.addCSRepo,
+                        child: ExcludeSemantics(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 20,
+                              vertical: 14,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.surface,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.add,
+                                  color: AppColors.accent,
+                                  size: 18,
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  context.l10n.addCSRepo,
+                                  style: AppText.headline.copyWith(
+                                    color: AppColors.accent,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                        ],
+                        ),
                       ),
                     ),
-                  ),
+                    const SizedBox(width: 12),
+                    InstallAllButton(
+                      onPressed: () => showBulkInstallFlow(
+                        context,
+                        sectionTitle: context.l10n.cloudStream,
+                        prepare: () => cloudStreamBulkItems(),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             Expanded(
@@ -1024,6 +1041,30 @@ class _CsScreenTvReposListState extends State<_CsScreenTvReposList> {
                               updates.length == 1
                                   ? context.l10n.oneUpdate
                                   : '${updates.length} updates',
+                              style: AppText.caption.copyWith(
+                                color: AppColors.accent,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (group.url.isNotEmpty)
+                      TvListFocusable(
+                        onTap: () => showBulkInstallFlow(
+                          context,
+                          sectionTitle: title,
+                          prepare: () => cloudStreamBulkItems(group: group),
+                        ),
+                        semanticLabel: '$title, install all',
+                        child: ExcludeSemantics(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            child: Text(
+                              'Install all',
                               style: AppText.caption.copyWith(
                                 color: AppColors.accent,
                                 fontWeight: FontWeight.w600,

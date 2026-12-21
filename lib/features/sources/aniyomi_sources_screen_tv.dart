@@ -135,34 +135,51 @@ class _AniScreenTvViewState extends State<_AniScreenTvView> {
             if (_tab == 1)
               Padding(
                 padding: const EdgeInsets.fromLTRB(40, 0, 40, 12),
-                child: TvListFocusable(
-                  onTap: widget.onAddRepo,
-                  semanticLabel: context.l10n.addAniyomiRepo,
-                  child: ExcludeSemantics(
-                    child: Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: 14,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppColors.surface,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(Icons.add, color: AppColors.accent, size: 18),
-                          const SizedBox(width: 8),
-                          Text(
-                            context.l10n.addAniyomiRepo,
-                            style: AppText.headline.copyWith(
-                              color: AppColors.accent,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: TvListFocusable(
+                        onTap: widget.onAddRepo,
+                        semanticLabel: context.l10n.addAniyomiRepo,
+                        child: ExcludeSemantics(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 20,
+                              vertical: 14,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.surface,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.add,
+                                  color: AppColors.accent,
+                                  size: 18,
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  context.l10n.addAniyomiRepo,
+                                  style: AppText.headline.copyWith(
+                                    color: AppColors.accent,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                        ],
+                        ),
                       ),
                     ),
-                  ),
+                    const SizedBox(width: 12),
+                    InstallAllButton(
+                      onPressed: () => showBulkInstallFlow(
+                        context,
+                        sectionTitle: context.l10n.aniyomi,
+                        prepare: () => aniyomiBulkItems(),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             Expanded(
@@ -882,6 +899,34 @@ class _AniScreenTvReposListState extends State<_AniScreenTvReposList> {
                 ),
               ),
               const SizedBox(width: 12),
+              TvListFocusable(
+                onTap: () => showBulkInstallFlow(
+                  context,
+                  sectionTitle: name,
+                  prepare: () => aniyomiBulkItems(
+                    repoUrl: h.url,
+                    preloadedEntries: _fetches[h.url]?.entries,
+                  ),
+                  onFinished: () {
+                    if (mounted) setState(_loadInstalled);
+                  },
+                ),
+                semanticLabel: '$name, install all',
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  child: Text(
+                    'Install all',
+                    style: AppText.caption.copyWith(
+                      color: AppColors.accent,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
               TvListFocusable(
                 onTap: () => _removeRepo(context, h.url),
                 semanticLabel: '$name, remove repo',

@@ -16,6 +16,8 @@ import '../../core/theme/app_text.dart';
 import '../../core/ui/floating_glass_header.dart';
 import '../../core/ui/app_dialog.dart';
 import '../../core/ui/states.dart';
+import 'bulk_install_dialog.dart';
+import 'bulk_install_plans.dart';
 import 'locked_sources_banner.dart';
 import 'sources_search_field.dart';
 import 'sources_ui.dart';
@@ -508,7 +510,22 @@ class _LnReaderSourcesScreenState extends State<LnReaderSourcesScreen> {
                   'No repositories added.\n'
                   'Add one to browse novel sources.',
             )
-          else
+          else ...[
+            Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: InstallAllButton(
+                compact: true,
+                onPressed: () => showBulkInstallFlow(
+                  context,
+                  sectionTitle: context.l10n.lnreader,
+                  prepare: () => lnreaderBulkItems(),
+                  onFinished: () {
+                    if (mounted) setState(() {});
+                  },
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
             for (final url in _repoUrls)
               _LnReaderRepoSection(
                 url: url,
@@ -520,6 +537,7 @@ class _LnReaderSourcesScreenState extends State<LnReaderSourcesScreen> {
                 onRefresh: () => _load(refresh: true),
                 onChanged: () => setState(() {}),
               ),
+          ],
         ],
       ),
     );
@@ -740,10 +758,30 @@ class _LnReaderRepoSectionState extends State<_LnReaderRepoSection> {
                   ),
                   color: AppColors.surface2,
                   onSelected: (v) {
+                    if (v == 'install_all') {
+                      showBulkInstallFlow(
+                        context,
+                        sectionTitle: _displayName,
+                        prepare: () => lnreaderBulkItems(
+                          repoUrl: widget.url,
+                          preloadedEntries: widget.catalog?.entries,
+                        ),
+                        onFinished: widget.onChanged,
+                      );
+                    }
                     if (v == 'refresh') widget.onRefresh();
                     if (v == 'remove') widget.onRemove();
                   },
                   itemBuilder: (_) => [
+                    PopupMenuItem(
+                      value: 'install_all',
+                      child: Text(
+                        'Install all',
+                        style: AppText.body.copyWith(
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                    ),
                     PopupMenuItem(
                       value: 'refresh',
                       child: Text(

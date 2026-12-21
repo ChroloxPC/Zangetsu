@@ -1,0 +1,98 @@
+name: Manual CI & Release APK
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: manual-ci-release-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.44.7"
+          channel: stable
+          cache: true
+
+      - name: Restore optional signing and Firebase config
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_B64" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_B64" | base64 -d > android/release.jks
+            cat > android/key.properties <<EOF
+          storePassword=${ANDROID_STORE_PASSWORD}
+          keyPassword=${ANDROID_KEY_PASSWORD}
+          keyAlias=${ANDROID_KEY_ALIAS}
+          storeFile=${GITHUB_WORKSPACE}/android/release.jks
+          EOF
+          fi
+          if [ -n "$GOOGLE_SERVICES_JSON_B64" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON_B64" | base64 -d > android/app/google-services.json
+          fi
+
+      - name: Download and verify Discord Social SDK
+        env:
+          GH_TOKEN: ${{ secrets.DISCORD_SDK_TOKEN }}
+          DISCORD_SDK_REPO: ${{ secrets.DISCORD_SDK_REPO }}
+          DISCORD_SDK_TAG: ${{ secrets.DISCORD_SDK_TAG }}
+        run: |
+          set -euo pipefail
+          if [ -z "$GH_TOKEN" ] || [ -z "$DISCORD_SDK_REPO" ]; then
+            echo "::error::Missing DISCORD_SDK_TOKEN or DISCORD_SDK_REPO secret."
+            exit 1
+          fi
+          mkdir -p android/discord-sdk
+          if [ -n "$DISCORD_SDK_TAG" ]; then
+            gh release download "$DISCORD_SDK_TAG" \
+              --repo "$DISCORD_SDK_REPO" \
+              --pattern "discord_partner_sdk.aar" \
+              --dir android/discord-sdk \
+              --clobber
+          else
+            gh release download \
+              --repo "$DISCORD_SDK_REPO" \
+              --pattern "discord_partner_sdk.aar" \
+              --dir android/discord-sdk \
+              --clobber
+          fi
+          echo "b1b2491f1e1848c79fd6f1986d5aa1e0c8019e88a6e62c7be06b89e8e4870933  android/discord-sdk/discord_partner_sdk.aar" | sha256sum -c -
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze
+
+      - name: Test
+        run: flutter test
+
+      - name: Build release APK
+        run: flutter build apk --release
+
+      - name: Upload release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: zangetsu-release-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 14
