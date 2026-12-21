@@ -263,77 +263,13 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
   }
 
   Future<void> _editSmallImageUrl() async {
-    final controller = TextEditingController(text: _rpc.smallImageUrl);
-    String? errorText;
-    StateSetter? refreshDialog;
-    try {
-      final result = await AppDialog.show<String>(
-        context,
-        title: context.l10n.presenceSmallImage,
-        body: StatefulBuilder(
-          builder: (dialogContext, setDialogState) {
-            refreshDialog = setDialogState;
-            final mobile = useMobileSettings;
-            final primary = mobile
-                ? Theme.of(dialogContext).colorScheme.onSurface
-                : AppColors.textPrimary;
-            return TextField(
-              controller: controller,
-              autofocus: true,
-              keyboardType: TextInputType.url,
-              style: AppText.body.copyWith(color: primary),
-              decoration: InputDecoration(
-                hintText: 'https://example.com/icon.png',
-                errorText: errorText,
-              ),
-              onChanged: (_) {
-                if (errorText != null) setDialogState(() => errorText = null);
-              },
-              onSubmitted: (raw) {
-                final trimmed = raw.trim();
-                if (trimmed.isNotEmpty && !DiscordRpc.isValidImageUrl(trimmed)) {
-                  setDialogState(() {
-                    errorText = 'Enter a valid http:// or https:// image URL';
-                  });
-                  return;
-                }
-                Navigator.of(context, rootNavigator: true).pop(trimmed);
-              },
-            );
-          },
-        ),
-        actions: [
-          if (_rpc.smallImageUrl.isNotEmpty)
-            TvAlertAction(
-              label: context.l10n.clear,
-              onTap: () => Navigator.of(context, rootNavigator: true).pop(''),
-            ),
-          TvAlertAction(
-            label: context.l10n.cancel,
-            onTap: () => Navigator.of(context, rootNavigator: true).pop(),
-          ),
-          TvAlertAction(
-            label: context.l10n.save,
-            primary: true,
-            onTap: () {
-              final trimmed = controller.text.trim();
-              if (trimmed.isNotEmpty && !DiscordRpc.isValidImageUrl(trimmed)) {
-                refreshDialog?.call(() {
-                  errorText = 'Enter a valid http:// or https:// image URL';
-                });
-                return;
-              }
-              Navigator.of(context, rootNavigator: true).pop(trimmed);
-            },
-          ),
-        ],
-      );
-      if (result == null || result == _rpc.smallImageUrl) return;
-      await _rpc.setSmallImageUrl(result);
-      if (mounted) setState(() {});
-    } finally {
-      controller.dispose();
-    }
+    final result = await showDialog<String>(
+      context: context,
+      builder: (_) => _SmallImageUrlDialog(initialUrl: _rpc.smallImageUrl),
+    );
+    if (result == null || result == _rpc.smallImageUrl) return;
+    await _rpc.setSmallImageUrl(result);
+    if (mounted) setState(() {});
   }
 
   SettingsTile _statusRow() {
@@ -671,6 +607,77 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
           ],
         );
       },
+    );
+  }
+}
+
+class _SmallImageUrlDialog extends StatefulWidget {
+  const _SmallImageUrlDialog({required this.initialUrl});
+  final String initialUrl;
+
+  @override
+  State<_SmallImageUrlDialog> createState() => _SmallImageUrlDialogState();
+}
+
+class _SmallImageUrlDialogState extends State<_SmallImageUrlDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initialUrl,
+  );
+  String? _errorText;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit([String? raw]) {
+    final trimmed = (raw ?? _controller.text).trim();
+    if (trimmed.isNotEmpty && !DiscordRpc.isValidImageUrl(trimmed)) {
+      setState(() => _errorText = 'Enter a valid http:// or https:// image URL');
+      return;
+    }
+    Navigator.of(context).pop(trimmed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mobile = useMobileSettings;
+    final primary = mobile
+        ? Theme.of(context).colorScheme.onSurface
+        : AppColors.textPrimary;
+    return TvAlertDialog(
+      title: context.l10n.presenceSmallImage,
+      body: TextField(
+        controller: _controller,
+        autofocus: true,
+        keyboardType: TextInputType.url,
+        style: AppText.body.copyWith(color: primary),
+        decoration: InputDecoration(
+          hintText: 'https://example.com/icon.png',
+          errorText: _errorText,
+        ),
+        onChanged: (_) {
+          if (_errorText != null) setState(() => _errorText = null);
+        },
+        onSubmitted: _submit,
+      ),
+      actions: [
+        if (widget.initialUrl.isNotEmpty)
+          TvAlertAction(
+            label: context.l10n.clear,
+            onTap: () => Navigator.of(context).pop(''),
+          ),
+        TvAlertAction(
+          label: context.l10n.cancel,
+          onTap: () => Navigator.of(context).pop(),
+        ),
+        TvAlertAction(
+          label: context.l10n.save,
+          primary: true,
+          onTap: _submit,
+        ),
+      ],
     );
   }
 }

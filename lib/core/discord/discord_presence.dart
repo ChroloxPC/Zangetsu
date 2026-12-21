@@ -164,7 +164,9 @@ class DiscordPresenceService {
       details: _cap128(trimmedTitle),
       state: stateLine,
       largeImage: (image != null && image.isNotEmpty) ? image : null,
-      largeText: _cap128(trimmedTitle),
+      largeText: (image != null && image.isNotEmpty)
+          ? _cap128(trimmedTitle)
+          : null,
       smallImage: (smallImage != null && smallImage.isNotEmpty)
           ? smallImage
           : null,
@@ -192,7 +194,9 @@ class DiscordPresenceService {
       details: _cap128('Looking at $trimmedTitle'),
       state: 'Browsing',
       largeImage: (image != null && image.isNotEmpty) ? image : null,
-      largeText: _cap128(trimmedTitle),
+      largeText: (image != null && image.isNotEmpty)
+          ? _cap128(trimmedTitle)
+          : null,
       smallImage: (smallImage != null && smallImage.isNotEmpty)
           ? smallImage
           : null,

@@ -140,7 +140,9 @@ void main() {
       expect(json['buttons'], ['Watch in Crunchyroll']);
       expect(
         (json['metadata'] as Map)['button_urls'],
-        ["https://www.crunchyroll.com/search?q=Frieren%3A%20Beyond%20Journey's%20End"],
+        [
+          "https://www.crunchyroll.com/search?q=Frieren%3A+Beyond+Journey%27s+End",
+        ],
       );
       expect(json.toString().toLowerCase(), isNot(contains('zangetsu')));
     });
@@ -163,7 +165,7 @@ void main() {
       expect(json['buttons'], ['Watch in Netflix']);
       expect(
         (json['metadata'] as Map)['button_urls'],
-        ['https://www.netflix.com/search?q=Inception%20(2010)'],
+        ['https://www.netflix.com/search?q=Inception+%282010%29'],
       );
     });
 

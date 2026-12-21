@@ -310,6 +310,12 @@ void main() {
   });
 
   test('new playback still cancels a scheduled exit clear', () async {
+    await rpc.setWatching(
+      title: 'Previous episode',
+      section: DiscordSection.anime,
+    );
+    await settle();
+    calls.clear();
     rpc.clear(delay: const Duration(milliseconds: 50));
     await rpc.setWatching(
       title: 'Next episode',
