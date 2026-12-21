@@ -199,8 +199,48 @@ void main() {
 
     expect(SpoofService.crunchyroll.supportsDedicatedOAuth, isFalse);
     expect(SpoofService.netflix.supportsDedicatedOAuth, isFalse);
+    expect(rpc.tokenApplicationId, DiscordConfig.applicationId);
+    expect(rpc.requestedApplicationId, SpoofService.netflix.referenceAppId);
+    expect(rpc.activeApplicationId, DiscordConfig.applicationId);
+    expect(rpc.isSpoofIdentityApplied, isFalse);
+    expect(rpc.identityLimitationReason, contains('926541425682829352'));
+    expect(rpc.identityLimitationReason, contains(DiscordConfig.applicationId));
+    expect(calls.where((c) => c.method == 'close'), isEmpty);
     final start = calls.firstWhere((c) => c.method == 'start').arguments as Map;
     expect(start['applicationId'], DiscordConfig.applicationId);
+    expect(activity['application_id'], DiscordConfig.applicationId);
+  });
+
+  test('never reuses Zangetsu OAuth token under third-party App IDs across profile switches', () async {
+    final rpc = await connectedRpc();
+    await rpc.setWatching(
+      title: 'Attack on Titan',
+      episodeLabel: 'Episode 12',
+      posterUrl: 'https://example.invalid/aot.jpg',
+      position: const Duration(minutes: 4),
+      duration: const Duration(minutes: 24),
+      playing: true,
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 450));
+
+    for (final profile in [SpoofService.crunchyroll, SpoofService.netflix]) {
+      await rpc.setSpoofService(profile);
+      await Future<void>.delayed(Duration.zero);
+      expect(rpc.isProfileIdentityAuthorized(profile), isFalse);
+      expect(rpc.activeApplicationId, DiscordConfig.applicationId);
+      expect(rpc.isSpoofIdentityApplied, isFalse);
+      final activity = lastActivity();
+      expect(activity['name'], profile.label);
+      expect(activity['application_id'], DiscordConfig.applicationId);
+      expect(calls.where((c) => c.method == 'close'), isEmpty);
+    }
+
+    // Master toggle OFF clears requested spoof ID & limitation without disconnecting.
+    await rpc.setSpoofEnabled(false);
+    await Future<void>.delayed(Duration.zero);
+    expect(rpc.requestedApplicationId, DiscordConfig.applicationId);
+    expect(rpc.identityLimitationReason, isNull);
+    expect(calls.where((c) => c.method == 'close'), isEmpty);
   });
 
   test('spoof service preference is saved per user across restarts', () async {

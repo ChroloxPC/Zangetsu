@@ -547,10 +547,11 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        'Display profile only: updates activity name and large artwork. '
-                        'Discord OAuth authorization stays on App ID '
-                        '${DiscordConfig.applicationId}; third-party OAuth for '
-                        'App ID ${selectedProfile.referenceAppId} is not authorized.',
+                        _rpc.identityLimitationReason ??
+                            'Activity name and large artwork use '
+                                '${selectedProfile.label}; the Discord profile '
+                                'header icon stays on App ID '
+                                '${DiscordConfig.applicationId}.',
                         style: AppText.caption.copyWith(color: secondary),
                       ),
                     ],

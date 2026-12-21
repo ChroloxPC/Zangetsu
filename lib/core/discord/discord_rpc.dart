@@ -51,6 +51,9 @@ class DiscordRpc {
   /// Null means "no error info" (e.g. the browser never came back).
   String? lastAuthError;
 
+  /// Latest Discord SDK / RPC identity rejection reason, if any.
+  String? lastIdentityRejection;
+
   DiscordGateway? _gateway;
   String? _accessToken;
   bool _enabled = false;
@@ -307,7 +310,7 @@ class DiscordRpc {
             : 'Discord could not complete login (HTTP ${res.statusCode}${error == null ? '' : ': $error'}).';
         return false;
       }
-      await _storeSession(d);
+      await _storeSession(d, applicationId: DiscordConfig.applicationId);
       await _fetchAccount();
       _accessToken = _box.get('accessToken') as String?;
       debugPrint('[discord] oauth login stored');
@@ -319,8 +322,12 @@ class DiscordRpc {
     }
   }
 
-  Future<void> _storeSession(Map<dynamic, dynamic> d) async {
+  Future<void> _storeSession(
+    Map<dynamic, dynamic> d, {
+    required String applicationId,
+  }) async {
     await _box.put('accessToken', '${d['access_token']}');
+    await _box.put('tokenApplicationId', applicationId);
     final refresh = d['refresh_token'];
     if (refresh != null && '$refresh'.isNotEmpty) {
       await _box.put('refreshToken', '$refresh');
@@ -368,7 +375,7 @@ class DiscordRpc {
       );
       final d = res.data;
       if (d is! Map || d['access_token'] == null) return null;
-      await _storeSession(d);
+      await _storeSession(d, applicationId: DiscordConfig.applicationId);
       _accessToken = _box.get('accessToken') as String?;
       debugPrint('[discord] token refreshed');
       return _accessToken;
@@ -412,6 +419,7 @@ class DiscordRpc {
     await setEnabled(false);
     for (final k in const [
       'accessToken',
+      'tokenApplicationId',
       'refreshToken',
       'expiresAt',
       'userId',
@@ -422,6 +430,7 @@ class DiscordRpc {
       await _box.delete(k);
     }
     _accessToken = null;
+    lastIdentityRejection = null;
     _current = null;
     _lastWatching = null;
     _lastBrowsing = null;
@@ -511,6 +520,59 @@ class DiscordRpc {
         (_box.get(_spoofKey('profile')) ?? _box.get(_spoofKey('service')))
             as String?;
     return SpoofService.fromKey(raw) ?? SpoofService.crunchyroll;
+  }
+
+  /// Application ID that issued the current OAuth session token.
+  /// Never reuse this token with a different application ID.
+  String get tokenApplicationId {
+    if (!loggedIn) return '';
+    if (!Hive.isBoxOpen(boxName)) return DiscordConfig.applicationId;
+    final stored = _box.get('tokenApplicationId') as String?;
+    return (stored != null && stored.isNotEmpty)
+        ? stored
+        : DiscordConfig.applicationId;
+  }
+
+  /// Target Application ID for the selected profile, or the build App ID.
+  String get requestedApplicationId =>
+      spoofService?.referenceAppId ?? DiscordConfig.applicationId;
+
+  /// Whether [profile] has an OAuth session issued for its own App ID.
+  bool isProfileIdentityAuthorized(SpoofService profile) =>
+      loggedIn &&
+      profile.supportsDedicatedOAuth &&
+      tokenApplicationId == profile.referenceAppId;
+
+  /// Actual Application ID used on the RPC/Gateway transport. Stays on
+  /// [tokenApplicationId] unless dedicated OAuth for the profile is authorized.
+  String get activeApplicationId {
+    final service = spoofService;
+    if (service != null && isProfileIdentityAuthorized(service)) {
+      return service.referenceAppId;
+    }
+    return tokenApplicationId.isNotEmpty
+        ? tokenApplicationId
+        : DiscordConfig.applicationId;
+  }
+
+  /// True only when Discord actually connects under the selected service's
+  /// application identity (header icon), not merely display name/artwork.
+  bool get isSpoofIdentityApplied {
+    final service = spoofService;
+    return service != null && isProfileIdentityAuthorized(service);
+  }
+
+  /// Exact authorization/protocol limitation when a service profile is active
+  /// without matching App ID credentials, or when Discord rejected an identity.
+  String? get identityLimitationReason {
+    if (lastIdentityRejection != null) return lastIdentityRejection;
+    final service = spoofService;
+    if (service == null || isProfileIdentityAuthorized(service)) return null;
+    final activeId = activeApplicationId;
+    return 'Activity name and large artwork use ${service.label}; the Discord '
+        'profile header icon stays on App ID $activeId because '
+        '${service.label} (${service.referenceAppId}) does not authorize '
+        'third-party OAuth or unlinked RPC handshakes from this app.';
   }
 
   /// Effective active spoof service (null when OFF or SDK unavailable).
@@ -881,11 +943,25 @@ class DiscordRpc {
       debugPrint('[discord] connect skipped (no valid token)');
       return;
     }
-    debugPrint('[discord] connecting gateway');
+    final appId = activeApplicationId;
+    lastIdentityRejection = null;
+    debugPrint(
+      '[discord] connecting gateway appId=$appId '
+      'tokenAppId=$tokenApplicationId requested=$requestedApplicationId',
+    );
     _gateway =
         (supportsNativeDiscordPresence
-              ? DiscordSdkGateway(token, onAuthFailure: _onAuthFailure)
-              : DiscordGateway('Bearer $token', onAuthFailure: _onAuthFailure))
+              ? DiscordSdkGateway(
+                  token,
+                  applicationId: appId,
+                  onAuthFailure: _onAuthFailure,
+                  onRejected: (reason) => lastIdentityRejection = reason,
+                )
+              : DiscordGateway(
+                  'Bearer $token',
+                  applicationId: appId,
+                  onAuthFailure: _onAuthFailure,
+                ))
           ..connect();
     _gateway!.setPresence(_current, status: presenceStatus);
   }

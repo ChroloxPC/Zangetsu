@@ -94,4 +94,54 @@ void main() {
       messenger.setMockMethodCallHandler(channel, null);
     }
   });
+
+  test('forwards explicit applicationId and reports identity/handshake rejection', () async {
+    const channel = MethodChannel('zangetsu/discord_presence');
+    final calls = <MethodCall>[];
+    final rejections = <String>[];
+    var authFailures = 0;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return null;
+    });
+    final gateway = DiscordSdkGateway(
+      'access',
+      applicationId: '1518610045422665748',
+      onRejected: rejections.add,
+      onAuthFailure: () async => authFailures++,
+    );
+    try {
+      gateway.connect();
+      gateway.setPresence(const DiscordActivity(name: 'Frieren', type: 3));
+      await Future<void>.delayed(Duration.zero);
+      expect((calls.first.arguments as Map)['applicationId'], '1518610045422665748');
+      final update = calls.singleWhere((c) => c.method == 'update').arguments as Map;
+      expect((update['activity'] as Map)['application_id'], '1518610045422665748');
+
+      await messenger.handlePlatformMessage(
+        channel.name,
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('status', 'connection:Disconnected:error=1:detail=4004'),
+        ),
+        (_) {},
+      );
+      await messenger.handlePlatformMessage(
+        channel.name,
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('authFailed'),
+        ),
+        (_) {},
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(rejections.length, 2);
+      expect(rejections.first, contains('detail=4004'));
+      expect(rejections.last, contains('1518610045422665748'));
+      expect(authFailures, 1);
+    } finally {
+      await gateway.close();
+      messenger.setMockMethodCallHandler(channel, null);
+    }
+  });
 }

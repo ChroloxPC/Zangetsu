@@ -18,14 +18,20 @@ bool get supportsNativeDiscordPresence =>
         (defaultTargetPlatform == TargetPlatform.android ||
             defaultTargetPlatform == TargetPlatform.iOS));
 
-/// Phone activity transport; the SDK owns authentication and reconnection.
+/// Phone activity transport; the SDK owns reconnection for a single app ID
+/// and its matching OAuth Bearer token.
 class DiscordSdkGateway extends DiscordGateway {
-  DiscordSdkGateway(String token, {super.onAuthFailure})
-    : _token = token,
-      super('');
+  DiscordSdkGateway(
+    String token, {
+    super.onAuthFailure,
+    super.applicationId = DiscordConfig.applicationId,
+    this.onRejected,
+  }) : _token = token,
+       super('');
 
   static DiscordSdkGateway? _owner;
   static const _channel = MethodChannel('zangetsu/discord_presence');
+  final void Function(String reason)? onRejected;
   String _token;
   bool _started = false;
   bool _closed = false;
@@ -40,8 +46,19 @@ class DiscordSdkGateway extends DiscordGateway {
     _channel.setMethodCallHandler((call) async {
       if (_closed) return;
       if (call.method == 'authFailed') {
+        onRejected?.call(
+          'Discord rejected authorization for App ID $applicationId.',
+        );
         await onAuthFailure?.call();
       } else {
+        final msg = '${call.arguments ?? ''}';
+        if (call.method == 'status' &&
+            (msg.contains(':error=') ||
+                msg.contains('detail=4004') ||
+                msg.contains('handshake rejected') ||
+                msg.contains('handshake failed'))) {
+          onRejected?.call(msg);
+        }
         debugPrint('[discord] SDK ${call.method}: ${call.arguments}');
       }
     });
@@ -51,7 +68,7 @@ class DiscordSdkGateway extends DiscordGateway {
   Future<void> _start() async {
     _started = false;
     final started = await _invoke('start', {
-      'applicationId': DiscordConfig.applicationId,
+      'applicationId': applicationId,
       'token': _token,
     });
     if (_closed || !started || !identical(_owner, this)) return;
@@ -64,6 +81,7 @@ class DiscordSdkGateway extends DiscordGateway {
       await _channel.invokeMethod<void>(method, arguments);
       return true;
     } on PlatformException catch (e) {
+      onRejected?.call(e.message ?? e.code);
       debugPrint('[discord] SDK $method failed: ${e.code}');
     } on MissingPluginException {
       debugPrint('[discord] SDK unavailable on this build');
@@ -91,7 +109,7 @@ class DiscordSdkGateway extends DiscordGateway {
     if (!identical(_owner, this)) return;
     unawaited(
       _invoke(_activity == null ? 'clear' : 'update', {
-        'activity': _activity?.toJson(DiscordConfig.applicationId),
+        'activity': _activity?.toJson(applicationId),
         'status': _status,
       }),
     );
