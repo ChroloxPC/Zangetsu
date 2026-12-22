@@ -28,9 +28,9 @@ class DiscordPresenceBridge(private val activity: Activity, messenger: BinaryMes
             try {
                 when (call.method) {
                     "start" -> {
-                        val token = call.argument<String>("token")?.trim() ?: ""
+                        val token = requireNotNull(call.argument<String>("token"))
                         val appId = requireNotNull(call.argument<String>("applicationId")).toLong()
-                        require(appId > 0)
+                        require(token.isNotBlank() && appId > 0)
                         System.loadLibrary("discord_partner_sdk")
                         System.loadLibrary("zangetsu_discord")
                         // Reflective (not a direct import) so this file still
@@ -97,7 +97,7 @@ class DiscordPresenceBridge(private val activity: Activity, messenger: BinaryMes
         channel.setMethodCallHandler(null)
     }
 
-    private external fun nativeStart(appId: Long, token: String?)
+    private external fun nativeStart(appId: Long, token: String)
     private external fun nativeUpdate(name: String, type: Int, details: String?, state: String?, large: String?, largeText: String?, small: String?, smallText: String?, start: Long, end: Long, labels: Array<String>, urls: Array<String>, status: String)
     private external fun nativeClear(status: String)
     private external fun nativeClose()

@@ -13,7 +13,6 @@ std::deque<std::string> events;
 uint64_t generation = 0;
 bool ready = false;
 bool hasPending = false;
-bool localRpcOnly = false;
 
 std::string text(JNIEnv* env, jstring value) {
     if (!value) return {};
@@ -49,11 +48,9 @@ void report(const discordpp::ClientResult& result, const char* operation) {
 void publish() {
     if (!client || !ready || !hasPending) return;
     const auto current = generation;
-    if (!localRpcOnly) {
-        client->SetOnlineStatus(onlineStatus, [current](discordpp::ClientResult result) {
-            if (current == generation) report(result, "onlineStatus");
-        });
-    }
+    client->SetOnlineStatus(onlineStatus, [current](discordpp::ClientResult result) {
+        if (current == generation) report(result, "onlineStatus");
+    });
     if (!pending) { client->ClearRichPresence(); event("cleared"); return; }
     client->UpdateRichPresence(*pending, [current](discordpp::ClientResult result) {
         if (current == generation) report(result, "published");
@@ -69,9 +66,7 @@ jstring pollEvent(JNIEnv* env) {
 extern "C" JNIEXPORT void JNICALL
 Java_com_spyou_watch_1app_DiscordPresenceBridge_nativeStart(JNIEnv* env, jobject, jlong appId, jstring token) {
     const auto current = ++generation;
-    const auto bearerToken = text(env, token);
     ready = false;
-    localRpcOnly = bearerToken.empty();
     client.reset();
     client = std::make_unique<discordpp::Client>();
     client->SetApplicationId(static_cast<uint64_t>(appId));
@@ -83,13 +78,7 @@ Java_com_spyou_watch_1app_DiscordPresenceBridge_nativeStart(JNIEnv* env, jobject
         if (ready) publish();
         if (detail == 4004) event("authFailed");
     });
-    if (localRpcOnly) {
-        ready = true;
-        event("connection:LocalRpcPending");
-        if (hasPending) publish();
-        return;
-    }
-    client->UpdateToken(discordpp::AuthorizationTokenType::Bearer, bearerToken, [current](discordpp::ClientResult result) {
+    client->UpdateToken(discordpp::AuthorizationTokenType::Bearer, text(env, token), [current](discordpp::ClientResult result) {
         if (current != generation || !client) return;
         report(result, "token");
         if (result.Successful()) client->Connect();
@@ -135,7 +124,7 @@ Java_com_spyou_watch_1app_DiscordPresenceBridge_nativeClear(JNIEnv* env, jobject
 }
 extern "C" JNIEXPORT void JNICALL
 Java_com_spyou_watch_1app_DiscordPresenceBridge_nativeClose(JNIEnv*, jobject) {
-    ++generation; ready = false; hasPending = false; localRpcOnly = false; pending.reset();
+    ++generation; ready = false; hasPending = false; pending.reset();
     if (client) { client->ClearRichPresence(); client->Disconnect(); client.reset(); }
     events.clear();
 }

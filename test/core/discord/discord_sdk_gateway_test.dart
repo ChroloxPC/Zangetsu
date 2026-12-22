@@ -145,43 +145,59 @@ void main() {
     }
   });
 
-  test('supports tokenless local RPC mode for App ID profiles without OAuth failure callbacks', () async {
+  test('reports connected, disconnected, and SDK initialization failure states', () async {
     const channel = MethodChannel('zangetsu/discord_presence');
-    final calls = <MethodCall>[];
     final rejections = <String>[];
     var published = 0;
-    var authFailures = 0;
+    var disconnected = 0;
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(channel, (call) async {
-      calls.add(call);
+      if (call.method == 'start') {
+        throw PlatformException(
+          code: 'DISCORD_SDK_UNAVAILABLE',
+          message: 'Discord native library could not load',
+        );
+      }
       return null;
     });
-    final gateway = DiscordSdkGateway(
-      null,
-      applicationId: '926541425682829352',
-      onPublished: () => published++,
+    final failedGateway = DiscordSdkGateway(
+      'oauth-token',
       onRejected: rejections.add,
-      onAuthFailure: () async => authFailures++,
     );
     try {
-      expect(gateway.useLocalRpc, isTrue);
-      gateway.connect();
-      gateway.setPresence(const DiscordActivity(name: 'Netflix', type: 3));
+      failedGateway.connect();
       await Future<void>.delayed(Duration.zero);
-      final startArgs = calls.first.arguments as Map;
-      expect(startArgs['applicationId'], '926541425682829352');
-      expect(startArgs.containsKey('token'), isFalse);
+      expect(rejections.single, 'Discord native library could not load');
+    } finally {
+      await failedGateway.close();
+    }
 
+    rejections.clear();
+    messenger.setMockMethodCallHandler(channel, (call) async => null);
+    final gateway = DiscordSdkGateway(
+      'oauth-token',
+      onPublished: () => published++,
+      onDisconnected: () => disconnected++,
+      onRejected: rejections.add,
+    );
+    try {
+      gateway.connect();
+      await Future<void>.delayed(Duration.zero);
       await messenger.handlePlatformMessage(
         channel.name,
         const StandardMethodCodec().encodeMethodCall(
-          const MethodCall('status', 'published:ok'),
+          const MethodCall('status', 'connection:Ready:error=0:detail=0'),
         ),
         (_) {},
       );
-      expect(published, 1);
-
+      await messenger.handlePlatformMessage(
+        channel.name,
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('status', 'connection:Disconnected:error=0:detail=0'),
+        ),
+        (_) {},
+      );
       await messenger.handlePlatformMessage(
         channel.name,
         const StandardMethodCodec().encodeMethodCall(
@@ -189,15 +205,9 @@ void main() {
         ),
         (_) {},
       );
-      await messenger.handlePlatformMessage(
-        channel.name,
-        const StandardMethodCodec().encodeMethodCall(
-          const MethodCall('authFailed'),
-        ),
-        (_) {},
-      );
-      expect(rejections.length, 2);
-      expect(authFailures, 0);
+      expect(published, 1);
+      expect(disconnected, 1);
+      expect(rejections.single, contains('published:error=2'));
     } finally {
       await gateway.close();
       messenger.setMockMethodCallHandler(channel, null);

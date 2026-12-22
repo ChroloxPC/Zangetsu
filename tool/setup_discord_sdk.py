@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install the Android/iOS 1.10.19337 SDK locally: setup_discord_sdk.py /path/to/sdk.zip."""
+"""Install the Android/iOS 1.11.25943 SDK locally: setup_discord_sdk.py /path/to/sdk.zip."""
 import argparse
 import hashlib
 from pathlib import Path
@@ -13,8 +13,8 @@ def main():
     root = Path(__file__).resolve().parents[1]
     with ZipFile(args.archive) as archive:
         aar = archive.read("discord_social_sdk/lib/release/discord_partner_sdk.aar")
-        if hashlib.sha256(aar).hexdigest() != "b1b2491f1e1848c79fd6f1986d5aa1e0c8019e88a6e62c7be06b89e8e4870933":
-            parser.error("Expected the Android release SDK from DiscordSocialSdk-1.10.19337.zip")
+        if hashlib.sha256(aar).hexdigest() != "4001d396ee59ee5883440811c965993e63b0c4b7c0010f0d164b84e8508ed978":
+            parser.error("Expected the Android release SDK from DiscordSocialSdk-1.11.25943.zip")
         notices = archive.read("discord_social_sdk/License-Notices.txt")
         prefix = "discord_social_sdk/lib/release/discord_partner_sdk.xcframework/"
         ios_target = root / "ios/discord-sdk/discord_partner_sdk.xcframework"

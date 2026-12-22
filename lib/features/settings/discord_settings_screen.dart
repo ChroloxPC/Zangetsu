@@ -152,22 +152,41 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
                           : const Icon(Icons.arrow_forward_rounded),
                     ),
                   if (connected)
-                    SettingsTile(
-                      autofocus: true,
-                      icon: Icons.gamepad_outlined,
-                      iconAccent: true,
-                      searchId: 'richPresence',
-                      title: context.l10n.richPresence,
-                      subtitle: context.l10n.showWhatYouReWatchingOnYourProfile,
-                      subtitleMaxLines: null,
-                      onTap: () => _setEnabled(!_rpc.enabled),
-                      trailing: Switch.adaptive(
-                        value: _rpc.enabled,
-                        activeThumbColor: useMobileSettings
-                            ? null
-                            : AppColors.accent,
-                        onChanged: _setEnabled,
-                      ),
+                    AnimatedBuilder(
+                      animation: _rpc.stateVersion,
+                      builder: (context, _) {
+                        final stateSubtitle = switch (_rpc.connectionState) {
+                          DiscordPresenceConnectionState.disabled =>
+                            'Disabled — turn on to share activity on Discord.',
+                          DiscordPresenceConnectionState.initializing =>
+                            'Enabled — connecting to Discord Social SDK…',
+                          DiscordPresenceConnectionState.connected =>
+                            'Enabled — connected to Discord.',
+                          DiscordPresenceConnectionState.disconnected =>
+                            'Enabled — disconnected, waiting to reconnect.',
+                          DiscordPresenceConnectionState.failed =>
+                            'SDK error: ${_rpc.lastSdkError ?? "Initialization failed"}',
+                        };
+                        return SettingsTile(
+                          autofocus: true,
+                          icon: Icons.gamepad_outlined,
+                          iconAccent: true,
+                          searchId: 'richPresence',
+                          title: context.l10n.richPresence,
+                          subtitle: _rpc.enabled
+                              ? stateSubtitle
+                              : context.l10n.showWhatYouReWatchingOnYourProfile,
+                          subtitleMaxLines: null,
+                          onTap: () => _setEnabled(!_rpc.enabled),
+                          trailing: Switch.adaptive(
+                            value: _rpc.enabled,
+                            activeThumbColor: useMobileSettings
+                                ? null
+                                : AppColors.accent,
+                            onChanged: _setEnabled,
+                          ),
+                        );
+                      },
                     ),
                 ],
               ),
@@ -428,20 +447,11 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
             ? SettingsPresentation.iconBadgeFill(context)
             : AppColors.surface2;
 
-        final statusText = switch (_rpc.identityStatus) {
-          DiscordIdentityStatus.active when _rpc.isSpoofIdentityApplied =>
-            'Header identity active (App ID ${selectedProfile.referenceAppId}).',
-          DiscordIdentityStatus.connecting =>
-            'Connecting App ID ${selectedProfile.referenceAppId} via local Discord RPC…',
-          DiscordIdentityStatus.rejected ||
-          DiscordIdentityStatus.unavailable =>
-            _rpc.identityLimitationReason ??
-                'Header identity unavailable for App ID ${selectedProfile.referenceAppId}; '
-                    'showing ${selectedProfile.label} display profile over App ID '
-                    '${DiscordConfig.applicationId}.',
-          _ =>
-            'Local Discord RPC profile for App ID ${selectedProfile.referenceAppId}.',
-        };
+        final statusText = _rpc.enabled
+            ? 'Updates activity title, episode, and artwork for ${selectedProfile.label} '
+                'using the authorized Discord app (${DiscordConfig.applicationId}).'
+            : 'Rich Presence is disabled. Enable it above to show ${selectedProfile.label} '
+                'activity on Discord.';
 
         return SettingsCard(
           children: [

@@ -29,29 +29,29 @@ bool get supportsDesktopDiscordIpc =>
             defaultTargetPlatform == TargetPlatform.macOS ||
             defaultTargetPlatform == TargetPlatform.windows));
 
-/// True where either Social SDK (mobile) or Desktop local IPC supports
-/// selecting Crunchyroll/Netflix Rich Presence profiles.
-bool get supportsProfileIdentitySwitching =>
-    supportsNativeDiscordPresence || supportsDesktopDiscordIpc;
+/// True where Social SDK Rich Presence profile toggles are supported.
+bool get supportsProfileIdentitySwitching => supportsNativeDiscordPresence;
 
-/// Phone activity transport; supports both OAuth gateway mode (matching token
-/// required) and tokenless Android local RPC IPC (`IDiscordRpcService`).
+/// Phone activity transport; uses the authorized OAuth Bearer token and
+/// configured application ID with the native Discord Social SDK.
 class DiscordSdkGateway extends DiscordGateway {
   DiscordSdkGateway(
-    String? token, {
+    String token, {
     super.onAuthFailure,
     super.applicationId = DiscordConfig.applicationId,
     this.onPublished,
+    this.onDisconnected,
     this.onRejected,
-  }) : _token = (token != null && token.isNotEmpty) ? token : null,
+  }) : _token = token,
        super('');
 
   static DiscordSdkGateway? _owner;
   static const _channel = MethodChannel('zangetsu/discord_presence');
   final void Function()? onPublished;
+  final void Function()? onDisconnected;
   final void Function(String reason)? onRejected;
-  String? _token;
-  bool get useLocalRpc => _token == null || _token!.isEmpty;
+  String _token;
+  bool get useLocalRpc => _token.isEmpty;
   bool _started = false;
   bool _closed = false;
   bool _hasPending = false;
@@ -68,20 +68,21 @@ class DiscordSdkGateway extends DiscordGateway {
         onRejected?.call(
           'Discord rejected authorization for App ID $applicationId.',
         );
-        if (!useLocalRpc) {
-          await onAuthFailure?.call();
-        }
+        await onAuthFailure?.call();
       } else {
         final msg = '${call.arguments ?? ''}';
         if (call.method == 'status') {
-          if (msg == 'published:ok' ||
-              (!useLocalRpc && msg.startsWith('connection:Ready'))) {
+          if (msg == 'published:ok' || msg.startsWith('connection:Ready')) {
             onPublished?.call();
-          } else if (msg.contains(':error=') ||
-              msg.contains('detail=4004') ||
+          } else if (msg.contains(':error=0') &&
+              (msg.startsWith('connection:Disconnected') ||
+                  msg.startsWith('connection:Disconnecting'))) {
+            onDisconnected?.call();
+          } else if (msg.contains(':error=') && !msg.contains(':error=0')) {
+            onRejected?.call(msg);
+          } else if (msg.contains('detail=4004') ||
               msg.contains('handshake rejected') ||
               msg.contains('handshake failed') ||
-              msg.contains('client not installed') ||
               msg.contains('unavailable')) {
             onRejected?.call(msg);
           }
@@ -96,7 +97,7 @@ class DiscordSdkGateway extends DiscordGateway {
     _started = false;
     final started = await _invoke('start', {
       'applicationId': applicationId,
-      if (!useLocalRpc) 'token': _token,
+      'token': _token,
     });
     if (_closed || !started || !identical(_owner, this)) return;
     _started = true;
@@ -111,11 +112,9 @@ class DiscordSdkGateway extends DiscordGateway {
       onRejected?.call(e.message ?? e.code);
       debugPrint('[discord] SDK $method failed: ${e.code}');
     } on MissingPluginException {
-      if (useLocalRpc) {
-        onRejected?.call(
-          'Native Discord Social SDK bridge is unavailable in this build.',
-        );
-      }
+      onRejected?.call(
+        'Native Discord Social SDK bridge is unavailable in this build.',
+      );
       debugPrint('[discord] SDK unavailable on this build');
     }
     return false;
@@ -123,7 +122,7 @@ class DiscordSdkGateway extends DiscordGateway {
 
   @override
   void updateToken(String token) {
-    if (_closed || useLocalRpc) return;
+    if (_closed) return;
     _token = token.startsWith('Bearer ') ? token.substring(7) : token;
     unawaited(_start());
   }

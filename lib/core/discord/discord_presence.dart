@@ -42,6 +42,24 @@ enum SpoofService {
   };
 }
 
+/// Connection and initialization state for Discord Rich Presence.
+enum DiscordPresenceConnectionState {
+  /// Rich Presence is turned off or paused (e.g. Incognito).
+  disabled,
+
+  /// Rich Presence is enabled but not logged in or currently disconnected.
+  disconnected,
+
+  /// Initializing the native Social SDK / Gateway transport.
+  initializing,
+
+  /// Authorized SDK / Gateway connection is ready.
+  connected,
+
+  /// SDK initialization or connection failed (e.g. missing native lib or auth error).
+  failed,
+}
+
 /// Real Discord application-identity state reported to UI and diagnostics.
 enum DiscordIdentityStatus {
   /// Standard presence (no third-party profile selected).

@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:watch_app/core/di/injector.dart';
+import 'package:watch_app/core/discord/discord_config.dart';
 import 'package:watch_app/core/discord/discord_presence.dart';
 import 'package:watch_app/core/discord/discord_rpc.dart';
 import 'package:watch_app/core/discord/discord_sdk_gateway.dart';
@@ -13,8 +14,9 @@ class _Discord extends DiscordRpc {
   bool active = true;
   bool spoofOn = false;
   SpoofService spoofChoice = SpoofService.crunchyroll;
-  DiscordIdentityStatus identity = DiscordIdentityStatus.normal;
-  String? rejection;
+  DiscordPresenceConnectionState connState =
+      DiscordPresenceConnectionState.connected;
+  String? sdkError;
   final preferences = <String, Object>{};
 
   @override
@@ -55,28 +57,20 @@ class _Discord extends DiscordRpc {
   @override
   SpoofService? get spoofService => spoofEnabled ? spoofChoice : null;
   @override
-  DiscordIdentityStatus get identityStatus =>
-      spoofOn ? identity : DiscordIdentityStatus.normal;
+  DiscordPresenceConnectionState get connectionState =>
+      active ? connState : DiscordPresenceConnectionState.disabled;
   @override
-  bool get isSpoofIdentityApplied =>
-      spoofOn && identity == DiscordIdentityStatus.active;
-  @override
-  String? get identityLimitationReason =>
-      spoofOn ? rejection : null;
+  String? get lastSdkError => sdkError;
   @override
   Future<void> setSpoofEnabled(bool enabled) async {
     if (!supportsProfileIdentitySwitching) return;
     spoofOn = enabled;
-    identity = enabled
-        ? DiscordIdentityStatus.active
-        : DiscordIdentityStatus.normal;
     stateVersion.value++;
   }
   @override
   Future<void> setSelectedSpoofProfile(SpoofService profile) async {
     if (!supportsProfileIdentitySwitching) return;
     spoofChoice = profile;
-    if (spoofOn) identity = DiscordIdentityStatus.active;
     stateVersion.value++;
   }
   @override
@@ -84,16 +78,20 @@ class _Discord extends DiscordRpc {
     if (!supportsProfileIdentitySwitching) return;
     if (service == null) {
       spoofOn = false;
-      identity = DiscordIdentityStatus.normal;
     } else {
       spoofChoice = service;
       spoofOn = true;
-      identity = DiscordIdentityStatus.active;
     }
     stateVersion.value++;
   }
   @override
-  Future<void> setEnabled(bool value) async => active = value;
+  Future<void> setEnabled(bool value) async {
+    active = value;
+    connState = value
+        ? DiscordPresenceConnectionState.connected
+        : DiscordPresenceConnectionState.disabled;
+    stateVersion.value++;
+  }
   @override
   Future<void> setPresencePref(String key, Object value) async {
     preferences[key] = value;
@@ -133,9 +131,26 @@ void main() {
         expect(find.text(label), findsNothing);
       }
       expect(find.byType(Switch), findsNWidgets(4));
+      expect(find.text('Enabled — connected to Discord.'), findsOneWidget);
+      rpc.connState = DiscordPresenceConnectionState.failed;
+      rpc.sdkError = 'Discord native library could not load';
+      rpc.stateVersion.value++;
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('SDK error: Discord native library could not load'),
+        findsOneWidget,
+      );
+      rpc.connState = DiscordPresenceConnectionState.connected;
+      rpc.sdkError = null;
+      rpc.stateVersion.value++;
+      await tester.pumpAndSettle();
+
       await tester.tap(find.byType(Switch).first);
       await tester.pumpAndSettle();
       expect(rpc.enabled, isFalse);
+      await tester.tap(find.byType(Switch).first);
+      await tester.pumpAndSettle();
+      expect(rpc.enabled, isTrue);
       await tester.tap(find.byType(Switch).at(1));
       await tester.pumpAndSettle();
       expect(rpc.preferences['showPaused'], isFalse);
@@ -149,12 +164,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(rpc.spoofService, SpoofService.crunchyroll);
       expect(find.text('Watching Crunchyroll'), findsOneWidget);
-      expect(find.textContaining('981509069309354054'), findsOneWidget);
+      expect(
+        find.textContaining(DiscordConfig.applicationId),
+        findsOneWidget,
+      );
       await tester.tap(find.text('Netflix'));
       await tester.pumpAndSettle();
       expect(rpc.spoofService, SpoofService.netflix);
       expect(find.text('Watching Netflix'), findsOneWidget);
-      expect(find.textContaining('926541425682829352'), findsOneWidget);
       expect(find.textContaining('Zangetsu'), findsNothing);
 
       // Toggling OFF then ON preserves Netflix.
@@ -167,15 +184,6 @@ void main() {
       expect(rpc.spoofEnabled, isTrue);
       expect(rpc.spoofService, SpoofService.netflix);
       expect(find.text('Watching Netflix'), findsOneWidget);
-      expect(find.textContaining('Header identity active'), findsOneWidget);
-
-      // Rejected identity surfaces exact reason instead of faking success.
-      rpc.identity = DiscordIdentityStatus.rejected;
-      rpc.rejection = 'Discord IPC rejected App ID 926541425682829352';
-      rpc.stateVersion.value++;
-      await tester.pumpAndSettle();
-      expect(find.textContaining('Header identity active'), findsNothing);
-      expect(find.textContaining('Discord IPC rejected App ID 926541425682829352'), findsOneWidget);
     },
   );
 

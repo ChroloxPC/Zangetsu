@@ -311,7 +311,7 @@ dependencies {
         logger.warn("ZANGETSU_NO_DISCORD: skipping proprietary Discord SDK.")
     } else {
         require(discordSdk.exists()) {
-            "Discord SDK missing: run python3 tool/setup_discord_sdk.py /path/to/DiscordSocialSdk-1.10.19337.zip"
+            "Discord SDK missing: run python3 tool/setup_discord_sdk.py /path/to/DiscordSocialSdk-1.11.25943.zip"
         }
         implementation(files(discordSdk))
     }

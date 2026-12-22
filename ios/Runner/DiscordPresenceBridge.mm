@@ -106,14 +106,8 @@ static std::optional<std::string> sdkText(id value) {
     NSString *token = stringValue(args[@"token"]);
     NSString *identifier = stringValue(args[@"applicationId"]);
     uint64_t appId = strtoull(identifier.UTF8String ?: "", nullptr, 10);
-    if (!appId) {
-      result([FlutterError errorWithCode:@"DISCORD_SDK_ARGUMENTS" message:@"Application ID required" details:nil]); return;
-    }
-    if (!token.length) {
-      result([FlutterError errorWithCode:@"DISCORD_LOCAL_RPC_UNAVAILABLE"
-                                 message:@"Tokenless local RPC IPC is unavailable on iOS; dedicated OAuth authorization for the selected App ID is required."
-                                 details:nil]);
-      return;
+    if (!token.length || !appId) {
+      result([FlutterError errorWithCode:@"DISCORD_SDK_ARGUMENTS" message:@"Application ID and token required" details:nil]); return;
     }
     [self start:appId token:token];
   } else if ([call.method isEqualToString:@"update"]) {

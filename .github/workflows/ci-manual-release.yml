@@ -76,7 +76,7 @@ jobs:
               --dir android/discord-sdk \
               --clobber
           fi
-          echo "b1b2491f1e1848c79fd6f1986d5aa1e0c8019e88a6e62c7be06b89e8e4870933  android/discord-sdk/discord_partner_sdk.aar" | sha256sum -c -
+          echo "4001d396ee59ee5883440811c965993e63b0c4b7c0010f0d164b84e8508ed978  android/discord-sdk/discord_partner_sdk.aar" | sha256sum -c -
 
       - name: Install dependencies
         run: flutter pub get
@@ -89,6 +89,13 @@ jobs:
 
       - name: Build release APK
         run: flutter build apk --release
+
+      - name: Verify APK native libraries
+        run: |
+          set -euo pipefail
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+          unzip -l "$APK" | grep -E "lib/(arm64-v8a|armeabi-v7a)/libdiscord_partner_sdk\.so"
+          unzip -l "$APK" | grep -E "lib/(arm64-v8a|armeabi-v7a)/libzangetsu_discord\.so"
 
       - name: Upload release APK
         uses: actions/upload-artifact@v4
