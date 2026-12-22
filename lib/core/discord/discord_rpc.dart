@@ -66,6 +66,7 @@ class DiscordRpc {
   List<String> Function()? debugDesktopIpcPaths;
 
   DiscordIdentityStatus _identityStatus = DiscordIdentityStatus.normal;
+  SpoofService? _localRpcFallbackFor;
   DiscordGateway? _gateway;
   String? _accessToken;
   bool _enabled = false;
@@ -443,6 +444,7 @@ class DiscordRpc {
     }
     _accessToken = null;
     lastIdentityRejection = null;
+    _localRpcFallbackFor = null;
     _identityStatus = DiscordIdentityStatus.normal;
     _current = null;
     _lastWatching = null;
@@ -561,9 +563,14 @@ class DiscordRpc {
   DiscordIdentityStatus get identityStatus =>
       spoofService == null ? DiscordIdentityStatus.normal : _identityStatus;
 
+  /// True when local RPC failed/was rejected and presence fell back to
+  /// showing the selected service's name and logo over the authorized App ID.
+  bool get isUsingDisplayFallback =>
+      spoofService != null &&
+      _localRpcFallbackFor == spoofService &&
+      !isSpoofIdentityApplied;
+
   /// Actual Application ID running on the active RPC/Gateway transport.
-  /// Returns empty string when a third-party profile is selected without a
-  /// confirmed active local RPC or matching per-app OAuth connection.
   String get activeApplicationId {
     final service = spoofService;
     if (service == null) {
@@ -574,6 +581,9 @@ class DiscordRpc {
     if (_identityStatus == DiscordIdentityStatus.active &&
         _gateway?.applicationId == service.referenceAppId) {
       return service.referenceAppId;
+    }
+    if (isUsingDisplayFallback && _gateway != null) {
+      return _gateway!.applicationId;
     }
     return '';
   }
@@ -592,7 +602,14 @@ class DiscordRpc {
   String? get identityLimitationReason {
     final service = spoofService;
     if (service == null) return null;
-    if (lastIdentityRejection != null) return lastIdentityRejection;
+    if (lastIdentityRejection != null) {
+      if (isUsingDisplayFallback) {
+        return 'Local RPC rejected ${service.label} (${service.referenceAppId}): '
+            '$lastIdentityRejection. Showing ${service.label} name and artwork '
+            'over App ID $tokenApplicationId (header icon unchanged).';
+      }
+      return lastIdentityRejection;
+    }
     return switch (_identityStatus) {
       DiscordIdentityStatus.active => null,
       DiscordIdentityStatus.connecting =>
@@ -617,6 +634,7 @@ class DiscordRpc {
   /// Toggles spoofing ON/OFF without discarding the remembered profile.
   Future<void> setSpoofEnabled(bool enabled) async {
     if (!supportsProfileIdentitySwitching) return;
+    _localRpcFallbackFor = null;
     await _box.put(_spoofKey('enabled'), enabled);
     if (!enabled) {
       await _box.delete(_spoofKey('service'));
@@ -629,6 +647,7 @@ class DiscordRpc {
   /// Selects Netflix or Crunchyroll and updates Discord immediately when ON.
   Future<void> setSelectedSpoofProfile(SpoofService profile) async {
     if (!supportsProfileIdentitySwitching) return;
+    _localRpcFallbackFor = null;
     await _box.put(_spoofKey('profile'), profile.name);
     if (spoofEnabled) {
       await _syncTransportAndRepush();
@@ -642,6 +661,7 @@ class DiscordRpc {
     if (service == null) {
       await setSpoofEnabled(false);
     } else {
+      _localRpcFallbackFor = null;
       await _box.put(_spoofKey('profile'), service.name);
       await _box.put(_spoofKey('enabled'), true);
       await _syncTransportAndRepush();
@@ -656,8 +676,18 @@ class DiscordRpc {
   Future<void> _repushActivePresence({bool reconnectIfNeeded = false}) async {
     if (!_allowed) return;
     if (reconnectIfNeeded && _gateway != null) {
-      final targetAppId = requestedApplicationId;
-      if (_gateway!.applicationId != targetAppId) {
+      final service = spoofService;
+      if (service == null) {
+        lastIdentityRejection = null;
+        _identityStatus = DiscordIdentityStatus.normal;
+        final oauthAppId = tokenApplicationId.isNotEmpty
+            ? tokenApplicationId
+            : DiscordConfig.applicationId;
+        if (_gateway!.applicationId != oauthAppId) {
+          await _connect(forceReplace: true);
+        }
+      } else if (_localRpcFallbackFor != service &&
+          _gateway!.applicationId != service.referenceAppId) {
         await _connect(forceReplace: true);
       }
     }
@@ -989,11 +1019,12 @@ class DiscordRpc {
       _gateway!.setPresence(_current, status: presenceStatus);
       return;
     }
-    final oldGateway = _gateway;
-
-    // Third-party profile selected without per-app OAuth: connect with that
-    // profile's Application ID via tokenless local RPC (never reuse Zangetsu's token).
-    if (service != null && !isProfileIdentityAuthorized(service)) {
+    // Third-party profile selected without per-app OAuth: try that profile's
+    // Application ID via tokenless local RPC first (never reuse Zangetsu's token).
+    if (service != null &&
+        !isProfileIdentityAuthorized(service) &&
+        _localRpcFallbackFor != service) {
+      final oldGateway = _gateway;
       lastIdentityRejection = null;
       _identityStatus = DiscordIdentityStatus.connecting;
       _notifyStateChanged();
@@ -1006,7 +1037,9 @@ class DiscordRpc {
               null,
               applicationId: service.referenceAppId,
               onPublished: () {
-                if (spoofService != service) return;
+                if (spoofService != service || _localRpcFallbackFor == service) {
+                  return;
+                }
                 lastIdentityRejection = null;
                 _identityStatus = DiscordIdentityStatus.active;
                 _notifyStateChanged();
@@ -1018,7 +1051,9 @@ class DiscordRpc {
               ipcPathsOverride: debugDesktopIpcPaths,
               socketConnectorOverride: debugDesktopIpcSocketConnector,
               onReady: () {
-                if (spoofService != service) return;
+                if (spoofService != service || _localRpcFallbackFor == service) {
+                  return;
+                }
                 lastIdentityRejection = null;
                 _identityStatus = DiscordIdentityStatus.active;
                 _notifyStateChanged();
@@ -1038,41 +1073,52 @@ class DiscordRpc {
       debugPrint('[discord] connect skipped (no valid token)');
       return;
     }
-    final appId = service != null
+    final appId = (service != null && isProfileIdentityAuthorized(service))
         ? service.referenceAppId
         : (tokenApplicationId.isNotEmpty
               ? tokenApplicationId
               : DiscordConfig.applicationId);
-    lastIdentityRejection = null;
-    _identityStatus = service == null
-        ? DiscordIdentityStatus.normal
-        : DiscordIdentityStatus.active;
+    if (service == null) {
+      lastIdentityRejection = null;
+      _identityStatus = DiscordIdentityStatus.normal;
+    }
     _notifyStateChanged();
+    await _connectOAuthGateway(token, applicationId: appId);
+  }
+
+  Future<void> _connectOAuthGateway(
+    String token, {
+    required String applicationId,
+  }) async {
+    final oldGateway = _gateway;
     debugPrint(
-      '[discord] connecting gateway appId=$appId '
-      'tokenAppId=$tokenApplicationId requested=$targetAppId',
+      '[discord] connecting OAuth gateway appId=$applicationId '
+      'tokenAppId=$tokenApplicationId requested=$requestedApplicationId',
     );
     _gateway =
         (supportsNativeDiscordPresence
               ? DiscordSdkGateway(
                   token,
-                  applicationId: appId,
+                  applicationId: applicationId,
                   onAuthFailure: _onAuthFailure,
                   onPublished: () {
-                    if (spoofService != null) {
+                    final s = spoofService;
+                    if (s != null && isProfileIdentityAuthorized(s)) {
                       _identityStatus = DiscordIdentityStatus.active;
                       _notifyStateChanged();
                     }
                   },
                   onRejected: (reason) {
-                    lastIdentityRejection = reason;
-                    _identityStatus = DiscordIdentityStatus.rejected;
-                    _notifyStateChanged();
+                    if (spoofService == null) {
+                      lastIdentityRejection = reason;
+                      _identityStatus = DiscordIdentityStatus.rejected;
+                      _notifyStateChanged();
+                    }
                   },
                 )
               : DiscordGateway(
                   'Bearer $token',
-                  applicationId: appId,
+                  applicationId: applicationId,
                   onAuthFailure: _onAuthFailure,
                 ))
           ..connect();
@@ -1080,6 +1126,22 @@ class DiscordRpc {
     if (oldGateway != null) {
       unawaited(oldGateway.clearThenClose());
     }
+  }
+
+  Future<void> _fallbackToAuthorizedOAuth(SpoofService service) async {
+    if (!_canRun || spoofService != service || _localRpcFallbackFor == service) {
+      return;
+    }
+    _localRpcFallbackFor = service;
+    _notifyStateChanged();
+    final token = await getValidAccessToken();
+    if (!_canRun || spoofService != service || token == null || token.isEmpty) {
+      return;
+    }
+    final fallbackAppId = tokenApplicationId.isNotEmpty
+        ? tokenApplicationId
+        : DiscordConfig.applicationId;
+    await _connectOAuthGateway(token, applicationId: fallbackAppId);
   }
 
   /// Gateway rejected the session (op 9): refresh once and resume on the same
@@ -1096,7 +1158,7 @@ class DiscordRpc {
   }
 
   void _handleIdentityRejected(SpoofService service, String reason) {
-    if (spoofService != service) return;
+    if (spoofService != service || _localRpcFallbackFor == service) return;
     lastIdentityRejection = reason;
     final lower = reason.toLowerCase();
     _identityStatus =
@@ -1106,13 +1168,14 @@ class DiscordRpc {
             lower.contains('not implemented')
         ? DiscordIdentityStatus.unavailable
         : DiscordIdentityStatus.rejected;
-    _notifyStateChanged();
+    unawaited(_fallbackToAuthorizedOAuth(service));
   }
 
   Future<void> _disconnect() async {
     _presenceRevision++;
     _lastWatching = null;
     _lastBrowsing = null;
+    _localRpcFallbackFor = null;
     lastIdentityRejection = null;
     _identityStatus = DiscordIdentityStatus.normal;
     _notifyStateChanged();

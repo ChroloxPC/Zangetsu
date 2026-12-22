@@ -240,7 +240,7 @@ void main() {
     expect((activity['assets'] as Map)['large_image'], SpoofService.netflix.logoUrl);
   });
 
-  test('reports exact rejection without faking active identity or falling back to Zangetsu token', () async {
+  test('falls back cleanly to authorized OAuth display profile when local RPC rejects, without reusing Zangetsu token under third-party App ID', () async {
     final rpc = await connectedRpc();
     await rpc.setWatching(
       title: 'Attack on Titan',
@@ -254,22 +254,40 @@ void main() {
 
     await rpc.setSpoofService(SpoofService.netflix);
     await Future<void>.delayed(Duration.zero);
-    final start = calls.lastWhere((c) => c.method == 'start').arguments as Map;
-    expect(start['applicationId'], '926541425682829352');
-    expect(start.containsKey('token'), isFalse);
+    final attemptStart =
+        calls.lastWhere((c) => c.method == 'start').arguments as Map;
+    expect(attemptStart['applicationId'], '926541425682829352');
+    expect(attemptStart.containsKey('token'), isFalse);
 
     await emitSdkStatus('published:error=2:http=403:code=0');
+    await Future<void>.delayed(Duration.zero);
     expect(rpc.identityStatus, DiscordIdentityStatus.rejected);
     expect(rpc.isSpoofIdentityApplied, isFalse);
-    expect(rpc.activeApplicationId, isEmpty);
+    expect(rpc.isUsingDisplayFallback, isTrue);
+    expect(rpc.activeApplicationId, DiscordConfig.applicationId);
     expect(rpc.identityLimitationReason, contains('published:error='));
+    expect(rpc.identityLimitationReason, contains(DiscordConfig.applicationId));
 
-    // Master toggle OFF clears rejection and restores Zangetsu OAuth gateway cleanly.
+    final fallbackStart =
+        calls.lastWhere((c) => c.method == 'start').arguments as Map;
+    expect(fallbackStart['applicationId'], DiscordConfig.applicationId);
+    expect(fallbackStart['token'], 'oauth-token');
+    final fallbackActivity = lastActivity();
+    expect(fallbackActivity['name'], 'Netflix');
+    expect(fallbackActivity['application_id'], DiscordConfig.applicationId);
+    expect(
+      (fallbackActivity['assets'] as Map)['large_image'],
+      SpoofService.netflix.logoUrl,
+    );
+
+    // Master toggle OFF clears rejection and restores normal Watching presence cleanly.
     await rpc.setSpoofEnabled(false);
     await Future<void>.delayed(Duration.zero);
     expect(rpc.identityStatus, DiscordIdentityStatus.normal);
+    expect(rpc.isUsingDisplayFallback, isFalse);
     expect(rpc.activeApplicationId, DiscordConfig.applicationId);
     expect(rpc.identityLimitationReason, isNull);
+    expect(lastActivity()['name'], 'Attack on Titan');
   });
 
   test('desktop local IPC path switches profile App IDs without Zangetsu OAuth reuse', () async {

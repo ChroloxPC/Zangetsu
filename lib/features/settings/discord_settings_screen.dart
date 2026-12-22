@@ -436,7 +436,9 @@ class _DiscordSettingsScreenState extends State<DiscordSettingsScreen> {
           DiscordIdentityStatus.rejected ||
           DiscordIdentityStatus.unavailable =>
             _rpc.identityLimitationReason ??
-                'Header identity unavailable for App ID ${selectedProfile.referenceAppId}.',
+                'Header identity unavailable for App ID ${selectedProfile.referenceAppId}; '
+                    'showing ${selectedProfile.label} display profile over App ID '
+                    '${DiscordConfig.applicationId}.',
           _ =>
             'Local Discord RPC profile for App ID ${selectedProfile.referenceAppId}.',
         };
