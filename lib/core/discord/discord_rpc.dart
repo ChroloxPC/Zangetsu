@@ -836,13 +836,16 @@ class DiscordRpc {
     _lastBrowsing = (title: title, posterUrl: posterUrl);
     _cancelScheduledClear();
     final revision = ++_presenceRevision;
-    final large = await _resolveLarge(posterUrl);
     final useSdk = supportsNativeDiscordPresence;
     final service = supportsProfileIdentitySwitching ? spoofService : null;
     final cleanProfileMode = useSdk || service != null;
+    final large = service != null
+        ? (posterUrl != null && largeImageSrc == 'poster'
+            ? (await _externalAsset(posterUrl)) ?? service.logoUrl
+            : service.logoUrl)
+        : await _resolveLarge(posterUrl);
     final logo = cleanProfileMode ? null : await _appLogoKey();
     if (revision != _presenceRevision || !_allowed) return;
-    final effectiveLarge = large ?? service?.logoUrl;
     final activityName =
         service?.label ??
         (cleanProfileMode ? 'Streaming' : DiscordConfig.appName);
@@ -852,7 +855,7 @@ class DiscordRpc {
       details: (browsingShowsTitle && title != null)
           ? 'Reading $title'
           : 'Browsing',
-      largeImage: effectiveLarge,
+      largeImage: large,
       largeText: title ?? activityName,
       smallImage: !cleanProfileMode && smallImageSrc == 'logo' && large != null
           ? logo
