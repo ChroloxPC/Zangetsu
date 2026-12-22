@@ -1,4 +1,3 @@
-import '../../core/ui/floating_glass_header.dart';
 import 'locked_sources_banner.dart';
 import 'dart:io';
 
