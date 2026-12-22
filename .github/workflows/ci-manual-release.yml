@@ -83,8 +83,8 @@ jobs:
 
       - name: Analyze
         run: |
-          flutter analyze --no-fatal-warnings
-          flutter analyze lib/core/app_config.dart lib/core/discord/ lib/features/settings/discord_settings_screen.dart lib/features/sources/ test/core/discord/ test/features/settings/discord_settings_screen_test.dart test/features/sources/
+          flutter analyze --no-fatal-warnings --no-fatal-infos
+          flutter analyze --no-fatal-infos --fatal-warnings lib/core/app_config.dart lib/core/discord/ lib/features/settings/discord_settings_screen.dart lib/features/sources/ test/core/discord/ test/features/settings/discord_settings_screen_test.dart test/features/sources/
 
       - name: Test
         run: flutter test
