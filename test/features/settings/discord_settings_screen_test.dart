@@ -155,11 +155,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(rpc.preferences['showPaused'], isFalse);
 
-      await tester.scrollUntilVisible(
-        find.text('Show as another service'),
-        250,
-        scrollable: find.byType(Scrollable).last,
-      );
+      await tester.ensureVisible(find.text('Show as another service'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Show as another service'));
       await tester.pumpAndSettle();
       expect(rpc.spoofService, SpoofService.crunchyroll);
@@ -168,6 +165,8 @@ void main() {
         find.textContaining(DiscordConfig.applicationId),
         findsOneWidget,
       );
+      await tester.ensureVisible(find.text('Netflix'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Netflix'));
       await tester.pumpAndSettle();
       expect(rpc.spoofService, SpoofService.netflix);
@@ -175,10 +174,14 @@ void main() {
       expect(find.textContaining('Zangetsu'), findsNothing);
 
       // Toggling OFF then ON preserves Netflix.
+      await tester.ensureVisible(find.text('Show as another service'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Show as another service'));
       await tester.pumpAndSettle();
       expect(rpc.spoofEnabled, isFalse);
       expect(rpc.spoofService, isNull);
+      await tester.ensureVisible(find.text('Show as another service'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Show as another service'));
       await tester.pumpAndSettle();
       expect(rpc.spoofEnabled, isTrue);
