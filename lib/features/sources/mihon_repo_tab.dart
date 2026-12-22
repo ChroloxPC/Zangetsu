@@ -56,14 +56,6 @@ class _MihonAddRepoDialogState extends State<MihonAddRepoDialog> {
   final _urlCtrl = TextEditingController();
 
   @override
-  void didUpdateWidget(covariant _MihonRepoSection oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.bulkRev != widget.bulkRev) {
-      _loadInstalledState();
-    }
-  }
-
-  @override
   void dispose() {
     _urlCtrl.dispose();
     super.dispose();

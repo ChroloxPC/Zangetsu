@@ -266,7 +266,7 @@ void main() {
 
   test('spoof service preference is saved per user across restarts', () async {
     final store = ViewerProfileStore();
-    await store.initAccount(null);
+    await store.loadForUser(attemptRemote: false);
     sl.registerSingleton<ViewerProfileStore>(store);
 
     final rpcA = await connectedRpc(userId: 'user-a', username: 'alice');

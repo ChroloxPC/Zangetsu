@@ -10,6 +10,7 @@ import 'package:watch_app/core/di/injector.dart';
 import 'package:watch_app/core/playback/playback_prefs.dart';
 import 'package:watch_app/core/prefs/source_lang_prefs.dart';
 import 'package:watch_app/core/provider/provider_downloader.dart';
+import 'package:watch_app/core/provider/provider_manager.dart';
 import 'package:watch_app/core/provider/provider_registry.dart';
 import 'package:watch_app/core/provider/provider_repo_registry.dart';
 import 'package:watch_app/features/sources/bulk_install_dialog.dart';
@@ -38,10 +39,21 @@ class _FakeFetcher implements ProviderJsFetcher {
 
 class _FakeRuntime implements ProviderRuntimeLoader {
   @override
-  Future<void> loadProvider(String id, String code) async {}
+  JsProvider? get(String id) => null;
 
   @override
-  Future<void> unloadProvider(String id) async {}
+  Future<void> load({
+    required String sourceId,
+    required String jsSource,
+    String originRepoUrl = '',
+    String displayName = '',
+  }) async {}
+
+  @override
+  void setSettings(String sourceId, Map<String, dynamic> settings) {}
+
+  @override
+  void remove(String id) {}
 }
 
 void main() {
@@ -262,45 +274,53 @@ void main() {
       await langPrefs.setEnabled({'en'});
 
       final entries = [
-        const AniyomiRepoEntry(
+        AniyomiRepoEntry(
           name: 'EnglishInstalled',
           pkg: 'pkg.installed',
-          apkName: 'a.apk',
+          apk: 'a.apk',
           lang: 'en',
           version: '1.0',
           code: 1,
           nsfw: false,
-          apkUrl: 'https://example.invalid/a.apk',
+          sources: const [],
+          repoBaseUrl: 'https://example.invalid',
+          absoluteApkUrl: 'https://example.invalid/a.apk',
         ),
-        const AniyomiRepoEntry(
+        AniyomiRepoEntry(
           name: 'EnglishNew',
           pkg: 'pkg.new',
-          apkName: 'b.apk',
+          apk: 'b.apk',
           lang: 'en',
           version: '1.0',
           code: 1,
           nsfw: false,
-          apkUrl: 'https://example.invalid/b.apk',
+          sources: const [],
+          repoBaseUrl: 'https://example.invalid',
+          absoluteApkUrl: 'https://example.invalid/b.apk',
         ),
-        const AniyomiRepoEntry(
+        AniyomiRepoEntry(
           name: 'JapaneseHidden',
           pkg: 'pkg.ja',
-          apkName: 'c.apk',
+          apk: 'c.apk',
           lang: 'ja',
           version: '1.0',
           code: 1,
           nsfw: false,
-          apkUrl: 'https://example.invalid/c.apk',
+          sources: const [],
+          repoBaseUrl: 'https://example.invalid',
+          absoluteApkUrl: 'https://example.invalid/c.apk',
         ),
-        const AniyomiRepoEntry(
+        AniyomiRepoEntry(
           name: 'AdultHidden',
           pkg: 'pkg.nsfw',
-          apkName: 'd.apk',
+          apk: 'd.apk',
           lang: 'en',
           version: '1.0',
           code: 1,
           nsfw: true,
-          apkUrl: 'https://example.invalid/d.apk',
+          sources: const [],
+          repoBaseUrl: 'https://example.invalid',
+          absoluteApkUrl: 'https://example.invalid/d.apk',
         ),
       ];
 

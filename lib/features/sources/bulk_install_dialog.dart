@@ -207,7 +207,7 @@ Future<void> showBulkInstallFlow(
       context: context,
       useRootNavigator: true,
       barrierDismissible: false,
-      builder: (_) => const TvAlertDialog(
+      builder: (_) => TvAlertDialog(
         title: 'Checking repositories',
         body: Row(
           children: [
@@ -219,13 +219,13 @@ Future<void> showBulkInstallFlow(
                 color: AppColors.accent,
               ),
             ),
-            SizedBox(width: 14),
-            Expanded(
+            const SizedBox(width: 14),
+            const Expanded(
               child: Text('Checking added repositories for extensions…'),
             ),
           ],
         ),
-        actions: [],
+        actions: const [],
       ),
     ).whenComplete(() => prepOpen = false),
   );

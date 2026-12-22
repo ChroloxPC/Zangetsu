@@ -49,14 +49,6 @@ class _AniyomiAddRepoDialogState extends State<AniyomiAddRepoDialog> {
   final _urlCtrl = TextEditingController();
 
   @override
-  void didUpdateWidget(covariant _AniyomiRepoSection oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.bulkRev != widget.bulkRev) {
-      _loadInstalledState();
-    }
-  }
-
-  @override
   void dispose() {
     _urlCtrl.dispose();
     super.dispose();
