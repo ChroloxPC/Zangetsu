@@ -1,6 +1,9 @@
 name: Build Zangetsu v2.3.9 PreMiD (arm64-v8a)
 
 on:
+  push:
+    branches:
+      - premid-v2.3.9
   workflow_dispatch:
 
 concurrency:
