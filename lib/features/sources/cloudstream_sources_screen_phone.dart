@@ -276,10 +276,97 @@ class _CsInstalledTab extends StatelessWidget {
 }
 
 /// Every added repo. Tapping one shows what it offers.
-class _CsReposTab extends StatelessWidget {
+class _CsReposTab extends StatefulWidget {
   const _CsReposTab({this.query = ''});
 
   final String query;
+
+  @override
+  State<_CsReposTab> createState() => _CsReposTabState();
+}
+
+class _CsReposTabState extends State<_CsReposTab> {
+  bool _bulkBusy = false;
+  bool _bulkCancel = false;
+  BulkInstallProgress? _bulkProgress;
+
+  List<(CsRepoGroup, CsPluginMeta)> _pending(List<CsRepoGroup> groups) {
+    final manager = sl<CloudStreamManager>();
+    final hidden = _csHiddenLangs();
+    final seen = <String>{};
+    return [
+      for (final g in groups)
+        for (final p in g.catalog)
+          if (_csLangShown(p, hidden) &&
+              !manager.isPluginInstalled(p.internalName, repoUrl: g.url) &&
+              seen.add('${g.url}|${p.internalName}'))
+            (g, p),
+    ];
+  }
+
+  Future<void> _installAll(List<CsRepoGroup> groups) async {
+    if (_bulkBusy || groups.isEmpty) return;
+    final manager = sl<CloudStreamManager>();
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() {
+      _bulkBusy = true;
+      _bulkCancel = false;
+      _bulkProgress = null;
+    });
+    final unloaded = groups.where((g) => g.catalog.isEmpty).toList();
+    if (unloaded.isNotEmpty) {
+      await Future.wait(unloaded.map((g) => manager.ensureCatalog(g.url)));
+    }
+    if (!mounted) return;
+    final pending = _pending(groups);
+    if (pending.isEmpty) {
+      setState(() {
+        _bulkBusy = false;
+        _bulkProgress = null;
+      });
+      messenger
+        ..clearSnackBars()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('All visible CloudStream sources are installed'),
+          ),
+        );
+      return;
+    }
+    setState(() {
+      _bulkProgress = BulkInstallProgress(
+        done: 0,
+        total: pending.length,
+        installed: 0,
+        failed: 0,
+      );
+    });
+    final result = await runBulkInstall<(CsRepoGroup, CsPluginMeta)>(
+      items: pending,
+      maxConcurrent: 6,
+      isCancelled: () => _bulkCancel || !mounted,
+      installItem: (pair) async {
+        await manager.installPlugin(pair.$2, repoUrl: pair.$1.url);
+        return true;
+      },
+      onProgress: (p) {
+        if (mounted) setState(() => _bulkProgress = p);
+      },
+    );
+    if (!mounted) return;
+    setState(() {
+      _bulkBusy = false;
+      _bulkProgress = null;
+    });
+    final summary = result.cancelled
+        ? 'Stopped: ${result.installed} installed, ${result.failed} failed'
+        : result.failed > 0
+        ? 'Installed ${result.installed} sources (${result.failed} failed)'
+        : 'Installed ${result.installed} sources';
+    messenger
+      ..clearSnackBars()
+      ..showSnackBar(SnackBar(content: Text(summary)));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -296,12 +383,29 @@ class _CsReposTab extends StatelessWidget {
         ),
       );
     }
-    if (query.isEmpty) {
+    if (widget.query.isEmpty) {
+      final pending = _pending(groups);
+      final loadingAny = groups.any((g) => g.catalog.isEmpty);
       return ListView.builder(
         padding: _csListPadding,
-        itemCount: groups.length,
+        itemCount: groups.length + 1,
         itemBuilder: (context, i) {
-          final g = groups[i];
+          if (i == 0) {
+            return BulkInstallBanner(
+              pendingCount: pending.length,
+              subtitle: loadingAny && pending.isEmpty
+                  ? 'Checking ${groups.length} repositories…'
+                  : pending.isEmpty
+                  ? 'Everything from ${groups.length} repositories is installed'
+                  : '${pending.length} sources across ${groups.length} repositories',
+              busy: _bulkBusy,
+              loadingCatalogs: loadingAny,
+              progress: _bulkProgress,
+              onInstallAll: () => _installAll(groups),
+              onCancel: () => setState(() => _bulkCancel = true),
+            );
+          }
+          final g = groups[i - 1];
           final installed = g.catalog
               .where(
                 (p) =>
@@ -328,13 +432,13 @@ class _CsReposTab extends StatelessWidget {
           for (final g in groups)
             for (final p in g.catalog)
               if (_csLangShown(p, hidden) &&
-                  sourceSearchMatches(query, p.name, p.language))
+                  sourceSearchMatches(widget.query, p.name, p.language))
                 (g, p),
         ];
         if (rows.isEmpty) {
           return EmptyState(
             icon: Icons.cloud_outlined,
-            message: context.l10n.noExtensionsMatchQuery(query),
+            message: context.l10n.noExtensionsMatchQuery(widget.query),
           );
         }
         return ListView.builder(
@@ -486,6 +590,72 @@ class _CsRepoPageState extends State<_CsRepoPage> {
   String _query = '';
   String? _category;
   bool _loading = false;
+  bool _bulkBusy = false;
+  bool _bulkCancel = false;
+  BulkInstallProgress? _bulkProgress;
+
+  List<CsPluginMeta> _pendingInGroup(CsRepoGroup group) {
+    final manager = sl<CloudStreamManager>();
+    final hidden = _csHiddenLangs();
+    return [
+      for (final p in group.catalog)
+        if (_csLangShown(p, hidden) &&
+            !manager.isPluginInstalled(p.internalName, repoUrl: group.url))
+          p,
+    ];
+  }
+
+  Future<void> _installAllInGroup(CsRepoGroup group) async {
+    if (_bulkBusy) return;
+    final pending = _pendingInGroup(group);
+    final messenger = ScaffoldMessenger.of(context);
+    if (pending.isEmpty) {
+      messenger
+        ..clearSnackBars()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('All visible sources in this repo are installed'),
+          ),
+        );
+      return;
+    }
+    final manager = sl<CloudStreamManager>();
+    setState(() {
+      _bulkBusy = true;
+      _bulkCancel = false;
+      _bulkProgress = BulkInstallProgress(
+        done: 0,
+        total: pending.length,
+        installed: 0,
+        failed: 0,
+      );
+    });
+    final result = await runBulkInstall<CsPluginMeta>(
+      items: pending,
+      maxConcurrent: 6,
+      isCancelled: () => _bulkCancel || !mounted,
+      installItem: (p) async {
+        await manager.installPlugin(p, repoUrl: group.url);
+        return true;
+      },
+      onProgress: (p) {
+        if (mounted) setState(() => _bulkProgress = p);
+      },
+    );
+    if (!mounted) return;
+    setState(() {
+      _bulkBusy = false;
+      _bulkProgress = null;
+    });
+    final summary = result.cancelled
+        ? 'Stopped: ${result.installed} installed, ${result.failed} failed'
+        : result.failed > 0
+        ? 'Installed ${result.installed} sources (${result.failed} failed)'
+        : 'Installed ${result.installed} sources';
+    messenger
+      ..clearSnackBars()
+      ..showSnackBar(SnackBar(content: Text(summary)));
+  }
 
   @override
   void initState() {
@@ -534,6 +704,12 @@ class _CsRepoPageState extends State<_CsRepoPage> {
           label: context.l10n.checkForUpdates,
           onTap: () => _checkCsUpdates(context, group),
         ),
+        if (widget.catalog)
+          SourceMenuItem(
+            icon: Icons.download_for_offline_rounded,
+            label: 'Install all',
+            onTap: () => _installAllInGroup(group),
+          ),
         if (updates > 0)
           SourceMenuItem(
             icon: Icons.system_update_alt_rounded,
@@ -703,7 +879,21 @@ class _CsRepoPageState extends State<_CsRepoPage> {
         ),
       if (rows.isEmpty)
         _empty(context.l10n.noResults, filtered: true)
-      else
+      else ...[
+        if (_query.isEmpty)
+          SliverToBoxAdapter(
+            child: BulkInstallBanner(
+              pendingCount: _pendingInGroup(group).length,
+              subtitle: _pendingInGroup(group).isEmpty
+                  ? 'All visible sources in this repo are installed'
+                  : '${_pendingInGroup(group).length} sources ready to install',
+              busy: _bulkBusy,
+              loadingCatalogs: false,
+              progress: _bulkProgress,
+              onInstallAll: () => _installAllInGroup(group),
+              onCancel: () => setState(() => _bulkCancel = true),
+            ),
+          ),
         SliverList.builder(
           itemCount: rows.length,
           itemBuilder: (_, i) => _CsPluginRow(
@@ -712,6 +902,7 @@ class _CsRepoPageState extends State<_CsRepoPage> {
             repoUrl: group.url,
           ),
         ),
+      ],
     ];
   }
 

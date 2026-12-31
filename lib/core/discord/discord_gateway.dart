@@ -7,54 +7,83 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 import 'discord_config.dart';
 import 'discord_presence.dart';
 
-/// Minimal Discord Gateway (v10) client for setting a user's Rich Presence.
-/// Connects, IDENTIFYs with the OAuth Bearer token, heartbeats and pushes
-/// presence (op 3). Auto-reconnects on drop / zombie connection. This is a
-/// "self presence" client — it does not read events beyond what's needed.
+/// User identity parsed from Discord Gateway `READY`.
+class DiscordGatewayUser {
+  const DiscordGatewayUser({
+    required this.id,
+    required this.username,
+    required this.displayName,
+    this.avatarHash,
+  });
+
+  final String id;
+  final String username;
+  final String displayName;
+  final String? avatarHash;
+}
+
+/// Minimal Discord Gateway (v10) client for pushing PreMiD Rich Presence
+/// updates using a user-supplied Discord token.
 ///
-/// The token is the OAuth access token prefixed with `Bearer` (the Social
-/// Layer path — never a user token). When the gateway rejects the session
-/// (op 9) it calls [onAuthFailure] so the owner can refresh and rotate the
-/// token on the live socket via [updateToken] instead of reconnecting blind.
+/// Connects, IDENTIFYs, heartbeats, and sends `op: 3` presence updates whose
+/// `application_id` comes from each [DiscordActivity] (Netflix or Crunchyroll
+/// PreMiD Application IDs). Never logs the token.
 class DiscordGateway {
-  DiscordGateway(this._token, {this.onAuthFailure});
+  DiscordGateway(
+    this._token, {
+    this.onAuthFailure,
+    this.onReady,
+    this.onStateChange,
+    this.defaultApplicationId = DiscordConfig.applicationId,
+  });
+
   String _token;
   final Future<void> Function()? onAuthFailure;
+  final void Function(DiscordGatewayUser user)? onReady;
+  final void Function({required bool connected, String? error})? onStateChange;
+  final String defaultApplicationId;
 
   WebSocketChannel? _ch;
   StreamSubscription<dynamic>? _sub;
   Timer? _heartbeat;
+  Timer? _reconnectTimer;
   int? _seq;
   bool _acked = true;
   bool _ready = false;
   bool _closed = false;
+  bool _authRejected = false;
 
   /// Latest presence to (re)apply once READY / after a reconnect. null = clear.
   DiscordActivity? _pending;
   String _pendingStatus = 'online';
 
+  bool get isReady => _ready;
+
   void connect() {
     _closed = false;
+    _authRejected = false;
+    onStateChange?.call(connected: false);
     _open();
   }
 
   void _open() {
     _cleanupSocket();
     _ready = false;
-    debugPrint('[discord] gateway opening ${DiscordConfig.gatewayUrl}');
+    debugPrint('[premid] gateway opening ${DiscordConfig.gatewayUrl}');
     try {
       _ch = WebSocketChannel.connect(Uri.parse(DiscordConfig.gatewayUrl));
       _sub = _ch!.stream.listen(
         _onMessage,
         onDone: _onDone,
         onError: (e, st) {
-          debugPrint('[discord] gateway socket error: $e');
+          debugPrint('[premid] gateway socket error: $e');
           _onDone();
         },
         cancelOnError: true,
       );
     } catch (e) {
-      debugPrint('[discord] gateway connect failed: $e');
+      debugPrint('[premid] gateway connect failed: $e');
+      onStateChange?.call(connected: false, error: 'Connection failed: $e');
       _scheduleReconnect();
     }
   }
@@ -64,7 +93,7 @@ class DiscordGateway {
     try {
       msg = jsonDecode(raw as String) as Map<String, dynamic>;
     } catch (e) {
-      debugPrint('[discord] gateway bad json: $e');
+      debugPrint('[premid] gateway bad json: $e');
       return;
     }
     if (msg['s'] != null) _seq = (msg['s'] as num).toInt();
@@ -72,7 +101,9 @@ class DiscordGateway {
       case 10: // HELLO
         final interval =
             ((msg['d'] as Map)['heartbeat_interval'] as num).toInt();
-        debugPrint('[discord] gateway HELLO heartbeat=${interval}ms — identifying');
+        debugPrint(
+          '[premid] gateway HELLO heartbeat=${interval}ms — identifying',
+        );
         _startHeartbeat(interval);
         _identify();
       case 11: // heartbeat ACK
@@ -80,10 +111,10 @@ class DiscordGateway {
       case 1: // server requested a heartbeat
         _sendHeartbeat();
       case 7: // must reconnect
-        debugPrint('[discord] gateway requested reconnect (op 7)');
+        debugPrint('[premid] gateway requested reconnect (op 7)');
         _reconnect();
       case 9: // invalid session
-        debugPrint('[discord] gateway invalid session (op 9) — token/identify rejected');
+        debugPrint('[premid] gateway invalid session (op 9)');
         unawaited(_onInvalidSession());
         return;
       case 0: // dispatch
@@ -91,15 +122,29 @@ class DiscordGateway {
         if (t == 'READY') {
           _ready = true;
           final user = (msg['d'] as Map?)?['user'] as Map?;
-          final name = user?['username'] ?? user?['global_name'] ?? '?';
-          debugPrint('[discord] gateway READY as $name — pushing presence');
+          final id = '${user?['id'] ?? ''}';
+          final username = '${user?['username'] ?? ''}';
+          final display = '${user?['global_name'] ?? username}';
+          final avatarHash = user?['avatar'] as String?;
+          debugPrint('[premid] gateway READY as $username — pushing presence');
+          if (id.isNotEmpty || username.isNotEmpty) {
+            onReady?.call(
+              DiscordGatewayUser(
+                id: id,
+                username: username,
+                displayName: display,
+                avatarHash: avatarHash,
+              ),
+            );
+          }
+          onStateChange?.call(connected: true);
           _sendPresence(_pending, _pendingStatus);
         }
     }
   }
 
   void _identify() {
-    debugPrint('[discord] gateway IDENTIFY');
+    debugPrint('[premid] gateway IDENTIFY');
     _send({
       'op': 2,
       'd': {
@@ -108,10 +153,10 @@ class DiscordGateway {
         'properties': {
           'os': 'Android',
           'browser': 'Discord Android',
-          'device': DiscordConfig.appName,
+          'device': 'Android',
         },
         'presence': {
-          'status': 'online',
+          'status': _pendingStatus,
           'since': 0,
           'activities': [],
           'afk': false,
@@ -129,30 +174,33 @@ class DiscordGateway {
       _sendPresence(activity, status);
     } else {
       debugPrint(
-        '[discord] presence queued until READY: ${activity == null ? "clear" : "type=${activity.type} ${activity.name}"}',
+        '[premid] presence queued until READY: '
+        '${activity == null ? "clear" : "app=${activity.applicationId} ${activity.name}"}',
       );
     }
   }
 
-  /// Push an empty activity list, wait for the frame to flush, then drop the
-  /// socket. Closing without this leaves the last Rich Presence on the profile.
+  /// Push an empty activity list, wait briefly for the frame to flush, then
+  /// close the socket so no stale activity lingers on the profile.
   Future<void> clearThenClose() async {
     if (_closed) return;
     setPresence(null, status: _pendingStatus);
-    await Future<void>.delayed(const Duration(milliseconds: 400));
+    await Future<void>.delayed(const Duration(milliseconds: 350));
     await close();
   }
 
   void _sendPresence(DiscordActivity? a, String status) {
+    final appId = a?.applicationId ?? defaultApplicationId;
     debugPrint(
       a == null
-          ? '[discord] sending presence clear'
-          : '[discord] sending presence type=${a.type} name="${a.name}" '
-              'details=${a.details} start=${a.startMs} end=${a.endMs}',
+          ? '[premid] sending presence clear'
+          : '[premid] sending presence app=$appId type=${a.type} '
+                'name="${a.name}" details=${a.details} state=${a.state} '
+                'start=${a.startMs} end=${a.endMs}',
     );
     _send({
       'op': 3,
-      'd': discordPresenceUpdate(a, DiscordConfig.applicationId, status: status),
+      'd': discordPresenceUpdate(a, appId, status: status),
     });
   }
 
@@ -161,7 +209,7 @@ class DiscordGateway {
     _acked = true;
     _heartbeat = Timer.periodic(Duration(milliseconds: intervalMs), (_) {
       if (!_acked) {
-        debugPrint('[discord] gateway heartbeat missed — reconnecting');
+        debugPrint('[premid] gateway heartbeat missed — reconnecting');
         _reconnect();
         return;
       }
@@ -169,26 +217,20 @@ class DiscordGateway {
     });
   }
 
-  /// Session rejected: let the owner refresh first (it rotates the token on
-  /// this socket); a blind reconnect with a dead token just loops op 9.
   Future<void> _onInvalidSession() async {
     if (onAuthFailure != null) {
       await onAuthFailure!();
-      if (_closed) return;
-      // Owner logged out (gateway dropped) or rotated the token (socket
-      // resumed) — either way nothing more to do here.
-      if (_gatewayDropped()) return;
+      if (_closed || _gatewayDropped()) return;
     }
     _reconnect();
   }
 
   bool _gatewayDropped() => _closed || _ch == null;
 
-  /// Swap the credential on the live connection (post-refresh) without the
-  /// reconnect storm.
   void updateToken(String token) {
     _token = token;
-    debugPrint('[discord] gateway token rotated — re-identifying');
+    _authRejected = false;
+    debugPrint('[premid] gateway token updated — re-identifying');
     _reconnect();
   }
 
@@ -201,33 +243,52 @@ class DiscordGateway {
     try {
       _ch?.sink.add(jsonEncode(data));
     } catch (e) {
-      debugPrint('[discord] gateway send failed: $e');
+      debugPrint('[premid] gateway send failed: $e');
     }
   }
 
   void _onDone() {
+    final code = _ch?.closeCode;
     debugPrint(
-      '[discord] gateway socket closed code=${_ch?.closeCode} '
-      'ready=$_ready closed=$_closed',
+      '[premid] gateway socket closed code=$code ready=$_ready closed=$_closed',
     );
-    if (!_closed) _scheduleReconnect();
+    if (_closed) return;
+    // 4004 = Authentication failed; 4010/4011/4012/4013/4014 = fatal config.
+    if (code == 4004) {
+      _authRejected = true;
+      _cleanupSocket();
+      onStateChange?.call(
+        connected: false,
+        error: 'Invalid Discord token (code 4004).',
+      );
+      unawaited(onAuthFailure?.call());
+      return;
+    }
+    onStateChange?.call(
+      connected: false,
+      error: code != null ? 'Disconnected (code $code). Reconnecting…' : null,
+    );
+    if (!_authRejected) _scheduleReconnect();
   }
 
   void _scheduleReconnect() {
     _cleanupSocket();
-    if (_closed) return;
-    debugPrint('[discord] gateway reconnect in 5s');
-    Future<void>.delayed(const Duration(seconds: 5), () {
-      if (!_closed) _open();
+    if (_closed || _authRejected) return;
+    _reconnectTimer?.cancel();
+    debugPrint('[premid] gateway reconnect in 5s');
+    _reconnectTimer = Timer(const Duration(seconds: 5), () {
+      if (!_closed && !_authRejected) _open();
     });
   }
 
   void _reconnect() {
-    if (_closed) return;
+    if (_closed || _authRejected) return;
     _open();
   }
 
   void _cleanupSocket() {
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
     _heartbeat?.cancel();
     _heartbeat = null;
     _sub?.cancel();
@@ -243,5 +304,6 @@ class DiscordGateway {
     _closed = true;
     _cleanupSocket();
     _pending = null;
+    onStateChange?.call(connected: false);
   }
 }

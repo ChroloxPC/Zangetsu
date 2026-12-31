@@ -16,6 +16,7 @@ import '../../core/ui/states.dart';
 import '../../l10n/l10n.dart';
 import '../settings/settings_route.dart';
 import 'locked_sources_banner.dart';
+import 'bulk_install.dart';
 import 'sources_search_field.dart';
 import 'sources_ui.dart';
 import '../../core/ui/global_messenger.dart';
@@ -258,6 +259,9 @@ abstract class RepoSourcesKind {
   /// False when it could not be installed. Without [claim] the active profile
   /// doesn't get it.
   Future<bool> install(RepoEntry entry, {required bool claim});
+
+  /// Maximum parallel installs when running "Install all".
+  int get bulkInstallConcurrency => 6;
   void updated(String pkg) {}
 
   /// Takes [pkg] off the active profile. False when it has to stay on the
@@ -483,6 +487,83 @@ class _RepoSourcesViewState extends State<RepoSourcesView>
   late final _catalogs = _Catalogs(_kind);
   final _searchCtrl = TextEditingController();
   String _query = '';
+  bool _bulkBusy = false;
+  bool _bulkCancel = false;
+  BulkInstallProgress? _bulkProgress;
+
+  List<RepoEntry> _pendingEntries(List<String> urls) {
+    final enabled = _kind._enabledLangs(_catalogs);
+    final installed = _kind._installed;
+    final seen = <String>{};
+    return [
+      for (final url in urls)
+        for (final e in _catalogs.of(url) ?? const <RepoEntry>[])
+          if (_kind._shown(e, enabled) &&
+              !installed.contains(e.pkg) &&
+              seen.add(e.pkg))
+            e,
+    ];
+  }
+
+  Future<void> _installAllFromRepos(List<String> urls) async {
+    if (_bulkBusy || urls.isEmpty) return;
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() {
+      _bulkBusy = true;
+      _bulkCancel = false;
+      _bulkProgress = null;
+    });
+    // Finish loading any repos that have not responded yet before installing.
+    if (!_catalogs.complete(urls)) {
+      await Future.wait(urls.map(_catalogs.load));
+    }
+    if (!mounted) return;
+    final pending = _pendingEntries(urls);
+    if (pending.isEmpty) {
+      setState(() {
+        _bulkBusy = false;
+        _bulkProgress = null;
+      });
+      messenger
+        ..clearSnackBars()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('All visible sources are already installed'),
+          ),
+        );
+      return;
+    }
+    setState(() {
+      _bulkProgress = BulkInstallProgress(
+        done: 0,
+        total: pending.length,
+        installed: 0,
+        failed: 0,
+      );
+    });
+    final result = await runBulkInstall<RepoEntry>(
+      items: pending,
+      maxConcurrent: _kind.bulkInstallConcurrency,
+      isCancelled: () => _bulkCancel || !mounted,
+      installItem: (entry) => _kind.install(entry, claim: true),
+      onProgress: (p) {
+        if (mounted) setState(() => _bulkProgress = p);
+      },
+    );
+    if (!mounted) return;
+    setState(() {
+      _bulkBusy = false;
+      _bulkProgress = null;
+    });
+    final summary = result.cancelled
+        ? 'Stopped: ${result.installed} installed, ${result.failed} failed'
+        : result.failed > 0
+        ? 'Installed ${result.installed} sources (${result.failed} failed)'
+        : 'Installed ${result.installed} sources';
+    messenger
+      ..clearSnackBars()
+      ..showSnackBar(SnackBar(content: Text(summary)));
+  }
 
   @override
   void initState() {
@@ -728,9 +809,25 @@ class _RepoSourcesViewState extends State<RepoSourcesView>
       }
       return ListView.builder(
         padding: _padding,
-        itemCount: urls.length,
+        itemCount: urls.length + 1,
         itemBuilder: (context, i) {
-          final url = urls[i];
+          if (i == 0) {
+            final pending = _pendingEntries(urls);
+            return BulkInstallBanner(
+              pendingCount: pending.length,
+              subtitle: _catalogs.loading
+                  ? 'Checking ${urls.length} repositories…'
+                  : pending.isEmpty
+                  ? 'Everything from ${urls.length} repositories is installed'
+                  : '${pending.length} sources across ${urls.length} repositories',
+              busy: _bulkBusy,
+              loadingCatalogs: _catalogs.loading,
+              progress: _bulkProgress,
+              onInstallAll: () => _installAllFromRepos(urls),
+              onCancel: () => setState(() => _bulkCancel = true),
+            );
+          }
+          final url = urls[i - 1];
           final list = _catalogs
               .of(url)
               ?.where((e) => _kind._typed(e.type))
@@ -1021,6 +1118,67 @@ class _RepoPage extends StatefulWidget {
 class _RepoPageState extends State<_RepoPage> {
   final _searchCtrl = TextEditingController();
   String _query = '';
+  bool _bulkBusy = false;
+  bool _bulkCancel = false;
+  BulkInstallProgress? _bulkProgress;
+
+  List<RepoEntry> _pendingInRepo(String url) {
+    final all = widget.catalogs.of(url) ?? const <RepoEntry>[];
+    final enabled = widget.kind._enabledLangs(widget.catalogs);
+    final installed = widget.kind._installed;
+    return [
+      for (final e in all)
+        if (widget.kind._shown(e, enabled) && !installed.contains(e.pkg)) e,
+    ];
+  }
+
+  Future<void> _installAllInRepo(String url) async {
+    if (_bulkBusy) return;
+    final pending = _pendingInRepo(url);
+    final messenger = ScaffoldMessenger.of(context);
+    if (pending.isEmpty) {
+      messenger
+        ..clearSnackBars()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('All visible sources are already installed'),
+          ),
+        );
+      return;
+    }
+    setState(() {
+      _bulkBusy = true;
+      _bulkCancel = false;
+      _bulkProgress = BulkInstallProgress(
+        done: 0,
+        total: pending.length,
+        installed: 0,
+        failed: 0,
+      );
+    });
+    final result = await runBulkInstall<RepoEntry>(
+      items: pending,
+      maxConcurrent: widget.kind.bulkInstallConcurrency,
+      isCancelled: () => _bulkCancel || !mounted,
+      installItem: (entry) => widget.kind.install(entry, claim: true),
+      onProgress: (p) {
+        if (mounted) setState(() => _bulkProgress = p);
+      },
+    );
+    if (!mounted) return;
+    setState(() {
+      _bulkBusy = false;
+      _bulkProgress = null;
+    });
+    final summary = result.cancelled
+        ? 'Stopped: ${result.installed} installed, ${result.failed} failed'
+        : result.failed > 0
+        ? 'Installed ${result.installed} sources (${result.failed} failed)'
+        : 'Installed ${result.installed} sources';
+    messenger
+      ..clearSnackBars()
+      ..showSnackBar(SnackBar(content: Text(summary)));
+  }
 
   @override
   void dispose() {
@@ -1106,6 +1264,12 @@ class _RepoPageState extends State<_RepoPage> {
         label: context.l10n.checkForUpdates,
         onTap: () => _check(url),
       ),
+      if (widget.catalog)
+        SourceMenuItem(
+          icon: Icons.download_for_offline_rounded,
+          label: 'Install all',
+          onTap: () => _installAllInRepo(url),
+        ),
       if (updates.isNotEmpty)
         SourceMenuItem(
           icon: Icons.system_update_alt_rounded,
@@ -1247,15 +1411,32 @@ class _RepoPageState extends State<_RepoPage> {
           e,
     ];
     if (rows.isEmpty) return _empty(context.l10n.noResults);
+    final pending = _pendingInRepo(url);
     return SliverList.builder(
-      itemCount: rows.length,
-      itemBuilder: (_, i) => _EntryRow(
-        kind: widget.kind,
-        installed: installed.contains(rows[i].pkg),
-        key: ValueKey(rows[i].pkg),
-        entry: rows[i],
-        update: updates[rows[i].pkg]?.$2,
-      ),
+      itemCount: rows.length + (_query.isEmpty ? 1 : 0),
+      itemBuilder: (_, i) {
+        if (_query.isEmpty && i == 0) {
+          return BulkInstallBanner(
+            pendingCount: pending.length,
+            subtitle: pending.isEmpty
+                ? 'All visible sources in this repo are installed'
+                : '${pending.length} sources ready to install',
+            busy: _bulkBusy,
+            loadingCatalogs: false,
+            progress: _bulkProgress,
+            onInstallAll: () => _installAllInRepo(url),
+            onCancel: () => setState(() => _bulkCancel = true),
+          );
+        }
+        final entry = rows[_query.isEmpty ? i - 1 : i];
+        return _EntryRow(
+          kind: widget.kind,
+          installed: installed.contains(entry.pkg),
+          key: ValueKey(entry.pkg),
+          entry: entry,
+          update: updates[entry.pkg]?.$2,
+        );
+      },
     );
   }
 }

@@ -164,21 +164,21 @@ class _ConnectedServicesScreenState extends State<ConnectedServicesScreen> {
               ),
               if (discord != null && (!widget.isTv || !isAppleTv)) ...[
                 SettingsSectionLabel(
-                  widget.isTv ? 'Activity sharing' : l10n.discord,
+                  widget.isTv ? 'PreMiD activity sharing' : 'PreMiD',
                 ),
                 SettingsCard(
                   radius: 26,
                   children: [
                     Builder(
                       builder: (rowContext) => SettingsTile(
-                        icon: Icons.gamepad_outlined,
+                        icon: Icons.podcasts_rounded,
                         leading: _serviceLogo('discord'),
-                        title: l10n.discord,
-                        subtitle: widget.isTv
-                            ? 'Show what you’re watching on Discord'
-                            : discordStatus,
+                        title: 'PreMiD (Discord)',
+                        subtitle: discord.loggedIn
+                            ? 'PreMiD • ${discord.profile.appName}${discord.enabled ? '' : ' (paused)'}'
+                            : 'Spoof Netflix or Crunchyroll via PreMiD',
                         subtitleMaxLines: 2,
-                        semanticLabel: '${l10n.discord}, $discordStatus',
+                        semanticLabel: 'PreMiD, $discordStatus',
                         trailing: widget.isTv
                             ? Text(
                                 discordStatus,

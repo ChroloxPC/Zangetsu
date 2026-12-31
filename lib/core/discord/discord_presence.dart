@@ -58,7 +58,7 @@ Map<String, dynamic> discordPresenceUpdate(
     'since': null,
     'activities': activity == null
         ? <dynamic>[]
-        : [activity.toJson(appId)],
+        : [activity.toJson(activity.applicationId ?? appId)],
     'status': status,
     'afk': false,
   };
@@ -69,6 +69,7 @@ Map<String, dynamic> discordPresenceUpdate(
 class DiscordActivity {
   const DiscordActivity({
     required this.name,
+    this.applicationId,
     this.type = 0,
     this.details,
     this.state,
@@ -81,6 +82,9 @@ class DiscordActivity {
     this.buttons = const [],
   });
 
+  /// Optional per-activity Discord Application ID (e.g. PreMiD Netflix or
+  /// Crunchyroll clientId). Falls back to the caller's default appId when null.
+  final String? applicationId;
   final String name;
   final int type;
   final String? details;

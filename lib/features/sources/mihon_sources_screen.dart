@@ -182,6 +182,9 @@ class _MihonKind extends RepoSourcesKind {
     for (final e in await _fetch(url)) apkRepoEntry(e),
   ];
 
+  @override
+  int get bulkInstallConcurrency => 4;
+
   // installFromRepo returns an empty list instead of throwing.
   @override
   Future<bool> install(RepoEntry entry, {required bool claim}) async =>
